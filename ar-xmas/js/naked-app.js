@@ -179,9 +179,14 @@
     const sw = $('#optMusic'); if (sw) sw.checked = musicOn;
   }
   $('#btnMusic').addEventListener('click', function () { musicArmed = false; U.haptic('toggle'); setMusic(!musicOn); });
-  function maybeAutoMusic() {
+  // 上次开着铃声的话，第一次「有效手势」时续播。iPhone 只认手指抬起 / 点击 / 按键为出声授权（手指按下不算），
+  // 所以挂在这几个事件上；点的是铃声开关本身时跳过，不然会和开关自己的动作打架
+  function maybeAutoMusic(e) {
+    const t = e && e.target;
+    if (t && t.closest && t.closest('#btnMusic, #rowMusic')) return;
     if (musicArmed && !musicOn && window.JingleBox) { musicArmed = false; setMusic(true, true); }
   }
+  ['pointerup', 'touchend', 'click', 'keydown'].forEach(function (t) { document.addEventListener(t, maybeAutoMusic, true); });
 
   /* ---------- 体感：倾斜视差（陀螺仪） + 摇一摇下雪（devicemotion） ---------- */
   const gyro = { on: false, armed: false, hasData: false, yaw: 0, pitch: 0 };
@@ -347,7 +352,6 @@
       e.stopPropagation(); e.preventDefault();
       return;
     }
-    maybeAutoMusic();
   }, true);
 
   el.addEventListener('pointerdown', function (e) {

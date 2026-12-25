@@ -180,9 +180,14 @@
     const sw = $('#optMusic'); if (sw) sw.checked = on;
   }
   $('#btnMusic').addEventListener('click', function () { musicArmed = false; U.haptic('toggle'); setMusic(!musicOn); });
-  function maybeAutoMusic() {
+  // 上次开着铃声的话，第一次「有效手势」时续播。iPhone 只认手指抬起 / 点击 / 按键为出声授权（手指按下不算），
+  // 所以挂在这几个事件上；点的是铃声开关本身时跳过，不然会和开关自己的动作打架
+  function maybeAutoMusic(e) {
+    const t = e && e.target;
+    if (t && t.closest && t.closest('#btnMusic, #rowMusic')) return;
     if (musicArmed && !musicOn && window.JingleBox) { musicArmed = false; setMusic(true, true); }
   }
+  ['pointerup', 'touchend', 'click', 'keydown'].forEach(function (t) { document.addEventListener(t, maybeAutoMusic, true); });
   const HAPTIC_BY_KIND = { star: 'star', gift: 'gift', prop: 'gift', tree: 'tap', ground: 'tap', decorPlace: 'place', decorRemove: 'remove' };
   const CHIME_BY_KIND = { star: 'star', gift: 'gift', prop: 'prop', tree: 'tree', ground: 'ground', decorPlace: 'gift', decorRemove: 'prop' };
 
@@ -569,7 +574,6 @@
     if (document.body.classList.contains('clean')) { document.body.classList.remove('clean'); U.toast('界面已恢复', 1200); return; }
     lastPointerAt = performance.now();
     markInteract();
-    maybeAutoMusic();
     pointers.set(e.pointerId, { x: e.clientX, y: e.clientY, tm: performance.now() });
     try { arStage.setPointerCapture(e.pointerId); } catch (err) { /* ignore */ }
     if (pointers.size === 1) {

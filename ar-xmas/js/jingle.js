@@ -1,11 +1,19 @@
 /* jingle.js — 纯 Web Audio 合成《Jingle Bells》八音盒铃声 + 点击星尘音效（无外部音频文件）
- * 用法：JingleBox.start() / JingleBox.stop() / JingleBox.chime() / JingleBox.isOn()
+ * 用法：JingleBox.start() / JingleBox.stop() / JingleBox.chime() / JingleBox.isOn() / JingleBox.state()
  * 注意：必须在用户手势（点击）后调用 start()，否则浏览器会拦截音频。
+ * iPhone 上出声还有三件事要处理（都在这里了）：
+ *  1. 只有「手指抬起 / 点击 / 按键」才算出声授权，手指按下不算。这里挂了这几个事件，铃声开着时每次都顺手把音频拉起来
+ *     （切后台、锁屏、来电之后状态会停在 suspended / interrupted，也是靠这个恢复）；
+ *  2. 侧边静音键拨到静音时，Safari 默认把合成声当成「环境音」整个静掉。用 Audio Session API（Safari 16.4+）
+ *     把自己声明成「媒体播放」，和视频一样不受静音键影响；
+ *  3. 更老的系统没有上面的接口：播一段静音的 <audio>，让页面拿到媒体播放的身份（老办法，不保证每次都管用）。
  */
 (function (global) {
   'use strict';
   let ctx = null, master = null, timer = 0, on = false;
   let noteTime = 0, cursor = 0, chimeAt = 0;
+  let silentEl = null, silentSrc = '';
+  const nav = global.navigator;
 
   // 音名 → 频率（清亮的高八度区间，八音盒质感）
   const F = {
@@ -25,12 +33,51 @@
   ];
   const BEAT = 0.41;      // 秒/拍（约 146 bpm）
   const LOOKAHEAD = 1.1;  // 提前排程窗口（秒）
+  // 算作「出声授权」的事件：手指抬起、点击、按键（手指按下不算）
+  const GESTURES = ['pointerup', 'touchend', 'click', 'keydown'];
+
+  function usePlaybackSession() {
+    try {
+      if (nav && nav.audioSession && nav.audioSession.type !== 'playback') nav.audioSession.type = 'playback';
+    } catch (e) { /* ignore */ }
+  }
+
+  // 一段静音的 wav（8kHz / 16bit / 单声道），运行时拼出来，不用带文件
+  function silentWav(ms) {
+    if (silentSrc) return silentSrc;
+    const rate = 8000, n = Math.round(rate * ms / 1000), buf = new Uint8Array(44 + n * 2), dv = new DataView(buf.buffer);
+    const str = (o, s) => { for (let i = 0; i < s.length; i++) buf[o + i] = s.charCodeAt(i); };
+    str(0, 'RIFF'); dv.setUint32(4, 36 + n * 2, true); str(8, 'WAVE'); str(12, 'fmt ');
+    dv.setUint32(16, 16, true); dv.setUint16(20, 1, true); dv.setUint16(22, 1, true);
+    dv.setUint32(24, rate, true); dv.setUint32(28, rate * 2, true); dv.setUint16(32, 2, true); dv.setUint16(34, 16, true);
+    str(36, 'data'); dv.setUint32(40, n * 2, true);
+    let s = '';
+    for (let i = 0; i < buf.length; i++) s += String.fromCharCode(buf[i]);
+    silentSrc = 'data:audio/wav;base64,' + global.btoa(s);
+    return silentSrc;
+  }
+  function playSilent() {
+    if (nav && nav.audioSession) return;                       // 新系统走 Audio Session，不需要
+    if (!global.document || !global.btoa) return;
+    try {
+      if (!silentEl) {
+        silentEl = global.document.createElement('audio');
+        silentEl.setAttribute('playsinline', '');
+        silentEl.preload = 'auto';
+        silentEl.src = silentWav(400);
+        silentEl.load();
+      }
+      const p = silentEl.play();
+      if (p && p.catch) p.catch(() => { /* ignore */ });
+    } catch (e) { /* ignore */ }
+  }
 
   function ensure() {
     if (ctx) return true;
     const AC = global.AudioContext || global.webkitAudioContext;
     if (!AC) return false;
     try {
+      usePlaybackSession();
       ctx = new AC();
       master = ctx.createGain();
       master.gain.value = 0.9;
@@ -38,6 +85,18 @@
       return true;
     } catch (e) { ctx = null; return false; }
   }
+
+  function resume() {
+    if (!ctx || ctx.state === 'running') return;
+    try {
+      const p = ctx.resume();
+      if (p && p.catch) p.catch(() => { /* ignore */ });
+    } catch (e) { /* ignore */ }
+  }
+  // 每次有效手势都顺手拉一下：开关刚打开、或者被系统打断之后，音频可能还停在挂起状态
+  function kick() { if (on) resume(); }
+  if (global.document) GESTURES.forEach((t) => global.document.addEventListener(t, kick, true));
+  if (global.document) global.document.addEventListener('visibilitychange', () => { if (!global.document.hidden) kick(); });
 
   function bell(freq, t, dur, vol, type) {
     const o1 = ctx.createOscillator(), g1 = ctx.createGain();
@@ -75,6 +134,7 @@
 
   function schedule() {
     if (!on || !ctx) return;
+    resume();
     const now = ctx.currentTime;
     if (noteTime < now - 0.25) { noteTime = now + 0.08; cursor = 0; }   // 切后台/掉队后恢复
     let guard = 0;
@@ -97,11 +157,15 @@
   const api = {
     supported: function () { return !!(global.AudioContext || global.webkitAudioContext); },
     isOn: function () { return on; },
+    /* 音频上下文的状态：running 才真的在出声；suspended / interrupted 说明还没拿到出声授权或被系统打断了 */
+    state: function () { return ctx ? ctx.state : 'none'; },
     start: function () {
       if (!ensure()) return false;
-      try { if (ctx.state === 'suspended') ctx.resume(); } catch (e) { /* ignore */ }
-      if (on) return true;
+      usePlaybackSession();
+      if (on) { resume(); return true; }
       on = true;
+      resume();
+      playSilent();
       master.gain.cancelScheduledValues(ctx.currentTime);
       master.gain.setValueAtTime(0.9, ctx.currentTime);
       noteTime = ctx.currentTime + 0.1;
@@ -124,11 +188,11 @@
     /* 互动音效（仅音乐开启时响）：kind = star / gift / prop / tree / ground / wish / gust / 默认 */
     chime: function (kind) {
       if (!on || !ctx) return;
+      resume();
       const now = ctx.currentTime;
       if (now - chimeAt < 0.07) return;
       chimeAt = now;
       try {
-        if (ctx.state === 'suspended') ctx.resume();
         if (kind === 'star') {
           bell(F.C6, now + 0.00, 0.3, 0.07, 'sine');
           bell(F.E6, now + 0.05, 0.3, 0.065, 'sine');
