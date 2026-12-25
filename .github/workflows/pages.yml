@@ -1,0 +1,48 @@
+name: Deploy H5 to GitHub Pages
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - 'ar-xmas/**'
+      - '.github/workflows/pages.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  pages: write
+  id-token: write
+
+concurrency:
+  group: pages
+  cancel-in-progress: true
+
+jobs:
+  deploy:
+    runs-on: ubuntu-latest
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Prepare site (H5 only, skip screenshots & docs)
+        run: |
+          mkdir -p _site
+          cp -r ar-xmas/index.html ar-xmas/naked3d.html ar-xmas/ar.html ar-xmas/marker.html _site/
+          cp -r ar-xmas/css ar-xmas/js ar-xmas/assets _site/
+          touch _site/.nojekyll
+          du -sh _site
+
+      - name: Setup Pages
+        uses: actions/configure-pages@v5
+
+      - name: Upload artifact
+        uses: actions/upload-pages-artifact@v3
+        with:
+          path: _site
+
+      - name: Deploy to GitHub Pages
+        id: deployment
+        uses: actions/deploy-pages@v4
