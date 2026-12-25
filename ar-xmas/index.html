@@ -3,56 +3,71 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-<meta name="theme-color" content="#05040c">
+<meta name="theme-color" content="#0b0d14">
 <title>AR 圣诞树 · 裸眼 3D / 真实 AR</title>
+<meta name="description" content="一棵会发光的 AR 圣诞树：裸眼 3D 随手看，真实 AR 放上桌面，自己挂装饰、拍照送人。">
 <link rel="icon" href="data:,">
+<link rel="preload" href="assets/lib/three.min.js" as="script">
 <link rel="stylesheet" href="css/app.css">
 </head>
 <body class="page-home">
-  <div class="home-bg"></div>
-  <main class="home">
-    <div class="home-kicker">CHRISTMAS · AR EXPERIENCE</div>
-    <h1>把一棵会发光的圣诞树，<br><span>放到你面前</span></h1>
-    <p class="home-sub">4 棵可选圣诞树造型 + 8 个场景好物（雪人、驯鹿、小矮人、胡桃夹子、礼物堆、花环、金铃铛、大彩球），两种玩法：<b>裸眼 3D 舞台</b>随手看，<b>真实 AR</b>把树稳稳放在你的桌面上。点树会摇、点礼物会蹦、长按放许愿灯，都支持拍照、录像和分享。</p>
+  <header class="site-head">
+    <span class="brand"><i class="brand-mark" aria-hidden="true"></i>AR 圣诞树</span>
+    <a class="text-link" href="marker.html"><span class="ico" data-ico="printer"></span>打印标记卡</a>
+  </header>
 
-    <div class="cards">
-      <a class="card warm" href="naked3d.html">
-        <div class="card-ico">◈</div>
-        <h2>裸眼 3D</h2>
-        <p>深空星幕 + 飘动极光 + 流星与弯月；写实冷杉 / 雪松银装 / 奶油雪松 / 原版低模 4 棵圣诞树随手换，雪人、驯鹿、小矮人、胡桃夹子等 8 个场景好物想摆就摆。点树摇晃、点星星爆发、点礼物拆盒、点光环放烟花、长按放许愿灯、甩一下起雪暴，连点 5 下触发极光灯光秀。</p>
-        <div class="tags"><span class="tag">4 棵树造型</span><span class="tag">8 个场景好物</span><span class="tag">点树摇晃 / 拆礼物</span><span class="tag">长按许愿灯</span><span class="tag">连击灯光秀</span><span class="tag">拍照 / 录像</span></div>
-        <div class="go">进入裸眼 3D →</div>
-      </a>
-
-      <a class="card cool" href="ar.html">
-        <div class="card-ico">◎</div>
-        <h2>真实 AR</h2>
-        <p>后置摄像头看真实桌面，圣诞树就站在桌上；打印一张标记卡，绕着卡片走树都稳稳「长」在卡片上，没卡片也能手动摆放。造型 / 好物 / 主题随便换，点树会摇、点星星会闪、点礼物会蹦、点桌面放烟花、长按放许愿灯，补光、录音、带水印拍照录像。</p>
-        <div class="tags"><span class="tag">微信内可开</span><span class="tag">标记卡追踪</span><span class="tag">4 棵树 / 8 个好物</span><span class="tag">点树互动 + 烟花</span><span class="tag">实景合成 + 水印</span></div>
-        <div class="go">进入真实 AR →</div>
-      </a>
-
-      <a class="card wide" href="marker.html">
-        <div class="card-ico">▣</div>
-        <div class="txt">
-          <h3>打印标记卡（真实 AR 用）</h3>
-          <p>A4 纸打印一张，平放桌面即可被识别；卡片边长约 10–11cm 效果最好。</p>
+  <main>
+    <section class="hero" aria-labelledby="heroTitle">
+      <div class="hero-left">
+        <div class="hero-copy">
+          <p class="eyebrow">Merry Christmas</p>
+          <h1 id="heroTitle">把一棵会发光的<br>圣诞树，放到你面前</h1>
+          <p class="lede">不用下载 App，打开就能看、能装、能拍。</p>
         </div>
-        <div class="go">打开标记卡 →</div>
-      </a>
-    </div>
-
-    <div class="home-foot">
-      <div><b>怎么用</b></div>
-      <div class="steps">
-        <div class="step"><em>1</em><span>把这个文件夹部署到任意 <b>https 静态托管</b>（或本机 localhost）后用手机打开；摄像头要求 https 或 localhost。</span></div>
-        <div class="step"><em>2</em><span>裸眼 3D 直接进：拖动 / 双指缩放环视；<b>点树 / 星星 / 礼物 / 雪人</b>都有互动，点光环内侧地面放烟花，<b>长按屏幕放许愿灯</b>，快速甩动起雪暴；右侧「造型」浮钮或「更多」里可换树造型、加场景好物、换主题，右下角 ♪ 开铃声与互动音效。</span></div>
-        <div class="step"><em>3</em><span>真实 AR 点「开启相机」并允许摄像头，建议系统浏览器 / Chrome / Safari；「设置」里同样能换造型 / 好物 / 主题，点树、星星、礼物、桌面都会互动，长按放许愿灯，光线暗时用「补光」。</span></div>
-        <div class="step"><em>4</em><span>拍照、录像后会生成带 <b>Merry Christmas 水印</b> 的成品：「分享 / 保存」走系统分享或下载；微信内置浏览器请长按图片保存。</span></div>
       </div>
-      <div><b>素材与特效</b>：4 棵圣诞树（fir-real / fir-frosted / tree-candy / christmas-tree）与 8 个场景好物（雪人 / 驯鹿 / 小矮人 / 胡桃夹子 / 礼物堆 / 花环 / 金铃铛 / 大彩球）为 CC0 3D 模型（mint.gg，来源与许可见 <b>assets/models/CREDITS.md</b>；原版树为 MIT）；其余全部程序化生成 —— 彩球、双路彩灯、枝头星 / 雪花挂饰、糖杖、金铃铛、蝴蝶结、礼物盒、光环舞台、极光幕、流星、弯月、星云与星座连线、六角雪花、旋绕星尘、星尘爆裂、地面烟花、许愿灯、Merry Christmas 水印、Web Audio 合成的 Jingle Bells 铃声与互动音效。标记追踪用 AR.js + Hiro 标记图。</div>
-      <div><b>微信小程序</b>：工作区根目录 <b>ar-xmas-miniprogram/</b> 为原生小程序工程（真实 AR 相机叠加 + 裸眼 3D + 轻点星尘 + 拍照合成分享，含玫瑰星云主题），用微信开发者工具导入即可运行。</div>
-    </div>
+      <div class="hero-scene" id="heroScene" aria-hidden="true"></div>
+      <nav class="hero-actions" aria-label="选择玩法">
+        <a class="entry" href="naked3d.html">
+          <span class="ico" data-ico="tree"></span>
+          <span class="entry-text"><span class="entry-title">裸眼 3D</span><span class="entry-sub">不用摄像头，随手看、自己挂装饰、拍照</span></span>
+          <span class="ico chev" data-ico="chevron-right"></span>
+        </a>
+        <a class="entry" href="ar.html">
+          <span class="ico" data-ico="scan"></span>
+          <span class="entry-text"><span class="entry-title">真实 AR</span><span class="entry-sub">把树放到你的桌面上，和实景合影</span></span>
+          <span class="ico chev" data-ico="chevron-right"></span>
+        </a>
+        <a class="entry-link" href="marker.html"><span class="ico" data-ico="printer"></span>打印标记卡，让树稳稳「长」在卡片上</a>
+      </nav>
+    </section>
+
+    <section class="how" aria-labelledby="howTitle">
+      <h2 id="howTitle">怎么玩</h2>
+      <div class="how-grid">
+        <div class="how-row"><span class="ico" data-ico="hand"></span><div><b>点一点</b>点树会摇、点星星会爆开、点礼物会蹦，点地面放烟花</div></div>
+        <div class="how-row"><span class="ico" data-ico="long-press"></span><div><b>长按</b>按住半秒，放飞三盏许愿灯</div></div>
+        <div class="how-row"><span class="ico" data-ico="shake"></span><div><b>摇一摇</b>甩动手机或手指，卷起一场雪暴</div></div>
+        <div class="how-row"><span class="ico" data-ico="ball"></span><div><b>自己挂装饰</b>在「造型 → 自己挂装饰」里挑彩球、星星、铃铛，点树枝挂上去</div></div>
+        <div class="how-row"><span class="ico" data-ico="camera"></span><div><b>拍下来送人</b>照片和 15 秒录像自带 Merry Christmas 落款</div></div>
+        <div class="how-row"><span class="ico" data-ico="palette"></span><div><b>换造型</b>4 棵树、8 个场景好物、4 种夜色，随手切换</div></div>
+      </div>
+    </section>
+
+    <footer class="credits">
+      4 棵圣诞树与 8 个场景好物为 CC0 3D 模型，来源与许可见 <a href="assets/models/CREDITS.md">CREDITS.md</a>；其余特效、材质与铃声均由代码实时生成，界面图标为 lucide 线条风格。标记追踪使用 AR.js。
+    </footer>
   </main>
+
+  <script src="assets/lib/three.min.js"></script>
+  <script src="assets/lib/GLTFLoader.js"></script>
+  <script src="assets/lib/post/CopyShader.js"></script>
+  <script src="assets/lib/post/LuminosityHighPassShader.js"></script>
+  <script src="assets/lib/post/EffectComposer.js"></script>
+  <script src="assets/lib/post/RenderPass.js"></script>
+  <script src="assets/lib/post/ShaderPass.js"></script>
+  <script src="assets/lib/post/UnrealBloomPass.js"></script>
+  <script src="js/util.js"></script>
+  <script src="js/xmas-scene.js"></script>
+  <script src="js/home-app.js"></script>
 </body>
 </html>

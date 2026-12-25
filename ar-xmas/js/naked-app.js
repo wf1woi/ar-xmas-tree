@@ -1,9 +1,15 @@
-/* naked-app.js — 裸眼 3D 舞台页逻辑：
- * 视差相机（手势 / 陀螺仪 / 自动摆动）、主题与本地偏好、飘雪、轻点撒星尘、圣诞铃声、拍照 / 录像（可加水印）、分享 */
+/* naked-app.js — 裸眼 3D 舞台页
+ * 渲染（bloom 发光）、取景（好物不裁切 + 场景落在顶栏与底栏之间）、手势（拖动环视 / 双指缩放 / 轻点 / 长按 / 快甩 / 双击复位 / 甩动旋转）、
+ * 摇一摇雪暴、触感反馈、自己挂装饰、主题 / 造型 / 偏好、铃声、拍照 / 录像（可加水印）、分享 */
 (function () {
   'use strict';
-  const stage = U.$('#stage');
   const $ = U.$;
+  const stage = $('#stage');
+  U.hydrateIcons();
+
+  const FOV = 38, HOLD_MS = 500;
+  const root = document.documentElement;
+  const cssPx = function (name) { return parseFloat(getComputedStyle(root).getPropertyValue(name)) || 0; };
 
   /* ---------- 本地偏好 ---------- */
   const prefs = {
@@ -15,79 +21,134 @@
       return p.filter(function (k) { return !!XmasScene.PROPS[k]; });
     })(),
     snow: U.prefs.get('snow', true),
-    rotate: U.prefs.get('rotate', true),
+    rotate: U.prefs.get('rotate', !U.reduceMotion),      // 系统开了「减少动态效果」时默认不转
     mark: U.prefs.get('mark', true),
-    music: U.prefs.get('music', false)
+    music: U.prefs.get('music', false),
+    haptics: U.prefs.get('haptics', true),
+    motion: U.prefs.get('motion', false)
   };
   let watermark = !!prefs.mark;
   let musicOn = false;
   let musicArmed = !!prefs.music;    // 用户上次开着铃声：首次触屏时自动续播（浏览器要求手势后才能出声）
-
-  /* ---------- 加载遮罩 ---------- */
-  const loading = document.createElement('div');
-  loading.className = 'loading';
-  loading.innerHTML = '<div class="ring"></div><div>正在布置圣诞树…</div>';
-  document.body.appendChild(loading);
+  const decorKey = function (treeId) { return 'decor.' + treeId; };
 
   /* ---------- 渲染器 ---------- */
   const renderer = new THREE.WebGLRenderer({
     antialias: true, alpha: false, preserveDrawingBuffer: true, powerPreference: 'high-performance'
   });
-  renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
-  renderer.setClearColor(0x05040c, 1);
+  renderer.setPixelRatio(U.perf.maxDpr());
+  renderer.setClearColor(0x05090e, 1);
   renderer.outputEncoding = THREE.sRGBEncoding;
   renderer.toneMapping = THREE.ACESFilmicToneMapping;
-  renderer.toneMappingExposure = 0.96;
+  renderer.toneMappingExposure = 1.0;
   stage.appendChild(renderer.domElement);
+  document.body.classList.toggle('tier-low', U.perf.tier() === 'low');
 
-  const camera = new THREE.PerspectiveCamera(38, 1, 0.05, 120);
-  const world = XmasScene.create({ mode: 'stage', camera: camera, autoRotate: !!prefs.rotate, snow: !!prefs.snow, theme: prefs.theme, tree: prefs.tree, props: prefs.props || undefined });
+  const camera = new THREE.PerspectiveCamera(FOV, 1, 0.05, 120);
+  const world = XmasScene.create({
+    mode: 'stage', camera: camera, renderer: renderer, autoRotate: !!prefs.rotate, snow: !!prefs.snow,
+    theme: prefs.theme, tree: prefs.tree, props: prefs.props || undefined,
+    onProgress: function (p) { U.setProgress(p); }
+  });
   window.__naked = { world: world, renderer: renderer, camera: camera };
 
-  /* ---------- 视角状态 ---------- */
-  const view = {
-    yaw: 0, pitch: 0, tYaw: 0, tPitch: 0,
-    zoom: 1, tZoom: 1,
-    baseDist: 5.8, elev: 0.17,
-    target: new THREE.Vector3(0, 1, 0)
-  };
-  let lastInteract = 0;   // 上次手势/陀螺仪交互时间（ms）
-
-  function frame() {
-    const w = stage.clientWidth || window.innerWidth;
-    const h = stage.clientHeight || window.innerHeight;
-    const aspect = w / h;
-    const th = world.spec.treeH, rr = world.spec.ringR;
-    const tan = Math.tan(38 * Math.PI / 360);
-    // 同时保证：树完整（含星与顶部留白）+ 光环完整（占屏宽不超过 ~86%，不贴边）
-    const ringFull = rr * 2.12 * 0.96;                 // 纹理最外圈实线环的实际直径
-    const vh = window.innerHeight;
-    const padV = vh < 560 ? 128 : (vh < 700 ? 112 : 0);   // 横屏/矮屏：给顶栏与底栏让出高度
-    const usable = Math.max(0.5, (vh - padV) / vh);
-    const distH = (th * 1.16 + 0.30) / (2 * tan * usable);
-    const distW = ringFull / (0.86 * 2 * tan * aspect);
-    view.baseDist = Math.max(distH, distW);
-    view.target.set(0, th * 0.475, 0);
+  /* ---------- 发光（bloom）：场景画进 sRGB 渲染目标（与直接画到屏幕完全一致），再叠一层辉光 ---------- */
+  let composer = null, bloomPass = null, quality = U.perf.cfg();
+  function postAvailable() {
+    return !!(THREE.EffectComposer && THREE.RenderPass && THREE.ShaderPass && THREE.UnrealBloomPass && THREE.CopyShader && THREE.LuminosityHighPassShader);
   }
+  function buildComposer() {
+    if (composer || !postAvailable()) return !!composer;
+    try {
+      const pr = renderer.getPixelRatio();
+      const w = Math.max(2, Math.round(window.innerWidth * pr)), h = Math.max(2, Math.round(window.innerHeight * pr));
+      const rt = new THREE.WebGLRenderTarget(w, h, {
+        minFilter: THREE.LinearFilter, magFilter: THREE.LinearFilter, format: THREE.RGBAFormat,
+        encoding: THREE.sRGBEncoding, depthBuffer: true, stencilBuffer: false
+      });
+      composer = new THREE.EffectComposer(renderer, rt);
+      composer.addPass(new THREE.RenderPass(world.scene, camera));
+      bloomPass = new THREE.UnrealBloomPass(new THREE.Vector2(w, h), 0.42, 0.45, 0.8);   // 强度 / 半径 / 阈值
+      bloomPass.enabled = quality.bloom;
+      composer.addPass(bloomPass);
+      composer.addPass(new THREE.ShaderPass(THREE.CopyShader));
+      applyBloomScale();
+    } catch (e) {
+      composer = null; bloomPass = null;
+    }
+    return !!composer;
+  }
+  function applyBloomScale() {
+    if (!bloomPass || !composer) return;
+    const pr = renderer.getPixelRatio(), s = quality.bloomScale || 1;
+    bloomPass.setSize(Math.max(2, Math.round(window.innerWidth * pr * s)), Math.max(2, Math.round(window.innerHeight * pr * s)));
+  }
+
+  /* ---------- 取景：光环外沿 + 所有好物完整入画；场景中心落在顶栏与底栏之间 ---------- */
+  const view = {
+    yaw: 0, pitch: 0, tYaw: 0, tPitch: 0, zoom: 1, tZoom: 1,
+    baseDist: 5.8, elev: 0.17, target: new THREE.Vector3()
+  };
+  let lastInteract = 0;
+  const _fp = new THREE.Vector3(), _fq = new THREE.Vector3();
+  function frame() {
+    const w = window.innerWidth, h = window.innerHeight;
+    const tan = Math.tan(FOV * Math.PI / 360);
+    const landscape = h < 480;
+    const top = cssPx('--sat') + (landscape ? 8 : 56);
+    const bottom = cssPx('--sab') + (landscape ? 76 : 100);
+    const R = world.frameRadius ? world.frameRadius() : world.spec.ringR * 1.06;
+    const contentH = world.contentHeight ? world.contentHeight() : world.spec.treeH * 1.2;
+    view.target.set(0, contentH * 0.5, 0);
+    view.baseDist = (contentH + R) / (2 * tan * Math.max(0.3, 1 - (top + bottom) / h));
+    // 把树顶和光环外沿投影到屏幕上，按实际投影收放距离并居中：光环近端总比树根更低，只按高度估会压到底栏下面
+    const yHi = 1 - 2 * top / h, yLo = -1 + 2 * bottom / h, lx = 1 - 24 / w;
+    let dy = 0;
+    for (let k = 0; k < 4; k++) {
+      camera.setViewOffset(w, h, 0, dy, w, h);
+      camera.position.set(0, view.target.y + Math.sin(view.elev) * view.baseDist, Math.cos(view.elev) * view.baseDist);
+      camera.lookAt(view.target);
+      camera.updateMatrixWorld();
+      camera.updateProjectionMatrix();
+      let xMax = 0, yTop = -Infinity, yBot = Infinity;
+      const take = p => {
+        _fq.copy(p).project(camera);
+        xMax = Math.max(xMax, Math.abs(_fq.x)); yTop = Math.max(yTop, _fq.y); yBot = Math.min(yBot, _fq.y);
+      };
+      for (let i = 0; i < 8; i++) { const a = i * Math.PI / 4; take(_fp.set(Math.cos(a) * R, 0, Math.sin(a) * R)); }
+      take(_fp.set(0, contentH, 0));
+      const s = Math.max(xMax / lx, (yTop - yBot) / (yHi - yLo));
+      dy += ((yHi + yLo) / 2 - (yTop + yBot) / 2) * h / 2;
+      view.baseDist *= Math.max(0.5, Math.min(2, s));
+    }
+    if (Math.abs(dy) > 0.5) camera.setViewOffset(w, h, 0, dy, w, h); else camera.clearViewOffset();
+  }
+  world.onLayout = function () { frame(); camera.updateProjectionMatrix(); };
 
   function resize() {
     const w = window.innerWidth, h = window.innerHeight;
     renderer.setSize(w, h);
     camera.aspect = w / h;
-    camera.updateProjectionMatrix();
     frame();
+    camera.updateProjectionMatrix();
+    if (composer) {
+      const pr = renderer.getPixelRatio();
+      composer.setSize(Math.max(2, Math.round(w * pr)), Math.max(2, Math.round(h * pr)));
+      applyBloomScale();
+    }
   }
   window.addEventListener('resize', resize);
   window.addEventListener('orientationchange', () => setTimeout(resize, 250));
 
   /* ---------- 圣诞铃声（纯 Web Audio 合成） ---------- */
+  function chime(kind) { if (musicOn && window.JingleBox) JingleBox.chime(kind); }
   function setMusic(on, silent) {
     if (on) {
       if (!window.JingleBox || !JingleBox.start()) {
         on = false;
         if (!silent) U.toast('当前浏览器不支持音频合成');
       } else if (!silent) {
-        U.toast('圣诞铃声已开启 · 轻点屏幕听星尘铃音');
+        U.toast('铃声已开启 · 点一下屏幕听听');
       }
     } else if (window.JingleBox) {
       JingleBox.stop();
@@ -96,99 +157,164 @@
     musicOn = on;
     prefs.music = on;
     U.prefs.set('music', on);
-    const btn = $('#btnMusic'); if (btn) btn.classList.toggle('on', on);
-    const sw = $('#optMusic'); if (sw) sw.checked = on;
+    syncMusicUi();
   }
-  $('#btnMusic').addEventListener('click', function () { musicArmed = false; setMusic(!musicOn); });
+  function syncMusicUi() {
+    const btn = $('#btnMusic');
+    if (btn) {
+      U.setPressed(btn, musicOn);
+      const ico = btn.querySelector('.ico');
+      if (ico) ico.innerHTML = U.icon(musicOn ? 'volume-on' : 'volume-off');
+    }
+    const sw = $('#optMusic'); if (sw) sw.checked = musicOn;
+  }
+  $('#btnMusic').addEventListener('click', function () { musicArmed = false; U.haptic('toggle'); setMusic(!musicOn); });
   function maybeAutoMusic() {
     if (musicArmed && !musicOn && window.JingleBox) { musicArmed = false; setMusic(true, true); }
   }
 
-  /* ---------- 陀螺仪 ---------- */
-  const gyro = { on: false, armed: false, hasData: false, yaw: 0, pitch: 0, rawGamma: 0 };
+  /* ---------- 体感：倾斜视差（陀螺仪） + 摇一摇下雪（devicemotion） ---------- */
+  const gyro = { on: false, armed: false, hasData: false, yaw: 0, pitch: 0 };
+  let shakeWatch = null;
+  let lastShakeAt = 0;
   function onOrient(e) {
     if (e.beta == null || e.gamma == null) return;
-    if (!gyro.armed) {
-      gyro.baseBeta = e.beta; gyro.baseGamma = e.gamma; gyro.armed = true; return;
-    }
+    if (!gyro.armed) { gyro.baseBeta = e.beta; gyro.baseGamma = e.gamma; gyro.armed = true; return; }
     let db = e.beta - gyro.baseBeta, dg = e.gamma - gyro.baseGamma;
     if (dg > 180) dg -= 360; if (dg < -180) dg += 360;
     if (db > 180) db -= 360; if (db < -180) db += 360;
-    gyro.rawGamma = dg;
     gyro.yaw = U.clamp(dg * Math.PI / 180 * 1.15, -0.62, 0.62);
     gyro.pitch = U.clamp(db * Math.PI / 180 * 0.5, -0.24, 0.24);
     gyro.hasData = true;
     lastInteract = performance.now();
   }
-  function requestGyro() {
-    if (gyro.on) { U.toast('陀螺仪已开启'); return; }
-    if (!('DeviceOrientationEvent' in window)) { U.toast('当前浏览器不支持陀螺仪，已使用自动视差'); return; }
-    const start = function () {
-      window.addEventListener('deviceorientation', onOrient, true);
-      gyro.on = true;
-      const btn = $('#btnGyro');
-      if (btn) { btn.textContent = '已开启'; btn.classList.add('on'); }
-      U.toast('陀螺仪已开启 · 倾斜手机看立体层次');
-    };
-    try {
-      if (typeof DeviceOrientationEvent.requestPermission === 'function') {
-        DeviceOrientationEvent.requestPermission().then(function (res) {
-          if (res === 'granted') start(); else U.toast('未授权陀螺仪，继续使用自动视差');
-        }).catch(function () { U.toast('陀螺仪授权失败，继续使用自动视差'); });
-      } else {
-        start();
-      }
-    } catch (e) { U.toast('陀螺仪不可用，继续使用自动视差'); }
+  function onShake() {
+    const now = performance.now();
+    if (now - lastShakeAt < 1500 || world.isDecorMode()) return;
+    lastShakeAt = now;
+    world.gust(1.3);
+    U.haptic('shake');
+    chime('gust');
+    U.toast('摇出一阵雪暴', 1300);
+    markInteract();
   }
+  function startMotion(silent) {
+    if (!gyro.on) {
+      window.addEventListener('deviceorientation', onOrient, true);
+      gyro.on = true; gyro.armed = false; gyro.hasData = false;
+    }
+    if (!shakeWatch) shakeWatch = U.watchShake(onShake);
+    prefs.motion = true; U.prefs.set('motion', true);
+    const btn = $('#btnMotion');
+    if (btn) { U.setPressed(btn, true); btn.textContent = '已开启'; }
+    if (!silent) U.toast('体感已开启 · 倾斜手机看层次，摇一摇下雪', 2200);
+  }
+  function stopMotion(silent) {
+    if (gyro.on) { window.removeEventListener('deviceorientation', onOrient, true); gyro.on = false; gyro.hasData = false; }
+    if (shakeWatch) { shakeWatch.stop(); shakeWatch = null; }
+    prefs.motion = false; U.prefs.set('motion', false);
+    const btn = $('#btnMotion');
+    if (btn) { U.setPressed(btn, false); btn.textContent = '开启'; }
+    if (!silent) U.toast('体感已关闭', 1200);
+  }
+  function toggleMotion() {
+    U.haptic('toggle');
+    if (prefs.motion) { stopMotion(false); return; }
+    if (!('DeviceOrientationEvent' in window)) { U.toast('当前浏览器不支持陀螺仪'); return; }
+    U.requestMotionPermission().then(function (ok) {
+      if (ok) startMotion(false);
+      else U.toast('未授权运动传感器，继续使用自动视差');
+    });
+  }
+  $('#btnMotion').addEventListener('click', toggleMotion);
 
-  /* ---------- 手势：拖动环视 / 双指缩放 / 轻点撒星尘 / 清静模式轻触恢复 ---------- */
+  /* ---------- 手势 ---------- */
   const el = renderer.domElement;
   const pointers = new Map();
   let pinchStart = 0, zoomStart = 1;
+  let tap = null;                       // 轻点检测：{ x, y, t, id, moved, used }
+  let lastTap = null;                   // 上一次轻点（双击检测）
+  let lastHit = null, lastHitAt = 0;
+  let lastGustAt = 0;
+  let pressTimer = 0, pressRingTimer = 0, pressRAF = 0;
+  const ring = $('#pressRing');
+  const hintEl = $('#hint');
+  const HINT_DEFAULT = hintEl ? hintEl.textContent : '';
   let hintTimer = 0;
-  let tap = null;          // 轻点检测：{ x, y, t, id, moved }
 
-  function hideHint() {
-    const h = $('#hint');
-    if (h) h.style.opacity = '0';
+  function hideHint() { if (hintEl) hintEl.style.opacity = '0'; }
+  function showHint(text) {
+    if (!hintEl) return;
+    hintEl.textContent = text || HINT_DEFAULT;
+    hintEl.style.opacity = '1';
   }
   function markInteract() {
     lastInteract = performance.now();
     hideHint();
     if (hintTimer) { clearTimeout(hintTimer); hintTimer = 0; }
   }
-
-  /* ---------- 互动：点树摇晃 / 点星星爆发 / 点礼物拆盒 / 点好物弹跳 / 点地面放烟花 / 长按许愿灯 / 甩动起雪 ---------- */
-  let lastHit = null, lastHitAt = 0;
-  function tapAt(cx, cy) {
-    const nx = (cx / window.innerWidth) * 2 - 1;
-    const ny = -(cy / window.innerHeight) * 2 + 1;
-    const hit = world.tap(nx, ny, camera);
-    lastHit = hit; lastHitAt = performance.now();
-    if (musicOn && window.JingleBox) JingleBox.chime(hit.kind);
-    return hit;
+  function ringShow(x, y) {
+    if (!ring) return;
+    ring.style.transform = 'translate(' + x + 'px,' + y + 'px)';
+    ring.classList.add('show'); ring.classList.remove('done');
+    const t0 = performance.now();
+    cancelAnimationFrame(pressRAF);
+    (function step() {
+      const p = Math.min(1, (performance.now() - t0) / HOLD_MS);
+      ring.style.setProperty('--a', p.toFixed(3));
+      if (p < 1) pressRAF = requestAnimationFrame(step);
+    })();
   }
-  let pressTimer = 0, lastGustAt = 0;
-  function cancelPress() { if (pressTimer) { clearTimeout(pressTimer); pressTimer = 0; } }
+  function ringHide(done) {
+    cancelAnimationFrame(pressRAF);
+    if (!ring) return;
+    if (done) { ring.classList.add('done'); setTimeout(function () { ring.classList.remove('show', 'done'); }, 300); }
+    else ring.classList.remove('show', 'done');
+  }
+  function cancelPress() {
+    if (pressTimer) { clearTimeout(pressTimer); pressTimer = 0; }
+    if (pressRingTimer) { clearTimeout(pressRingTimer); pressRingTimer = 0; }
+    ringHide(false);
+  }
   function startPress(t) {
     cancelPress();
+    pressRingTimer = setTimeout(function () { pressRingTimer = 0; if (tap === t && !t.moved) ringShow(t.x, t.y); }, 140);
     pressTimer = setTimeout(function () {
       pressTimer = 0;
       if (!tap || tap !== t || t.moved || t.used) return;
       t.used = true;
       world.wishLantern();
-      if (musicOn && window.JingleBox) JingleBox.chime('wish');
-      U.toast('许愿灯已放飞 · Merry Christmas', 1800);
+      U.haptic('hold');
+      chime('wish');
+      ringHide(true);
+      U.toast('许愿灯已放飞', 1600);
       markInteract();
-    }, 520);
+    }, HOLD_MS);
   }
   function tryGust(speed) {
     const now = performance.now();
     if (speed < 0.62 || now - lastGustAt < 1900) return;
     lastGustAt = now;
-    world.gust();
-    if (musicOn && window.JingleBox) JingleBox.chime('gust');
-    U.toast('雪花被甩起来啦', 1100);
+    world.gust(1);
+    U.haptic('gust');
+    chime('gust');
+    U.toast('雪花被甩起来了', 1100);
+  }
+
+  /* ---------- 互动分发：按命中类型给触感 + 音效 ---------- */
+  const HAPTIC_BY_KIND = { star: 'star', gift: 'gift', prop: 'gift', tree: 'tap', ground: 'tap', decorPlace: 'place', decorRemove: 'remove' };
+  const CHIME_BY_KIND = { star: 'star', gift: 'gift', prop: 'prop', tree: 'tree', ground: 'ground', decorPlace: 'gift', decorRemove: 'prop' };
+  function tapAt(cx, cy) {
+    const nx = (cx / window.innerWidth) * 2 - 1;
+    const ny = -(cy / window.innerHeight) * 2 + 1;
+    const hit = world.tap(nx, ny, camera);
+    lastHit = hit; lastHitAt = performance.now();
+    U.haptic(HAPTIC_BY_KIND[hit.kind] || 'tap');
+    chime(CHIME_BY_KIND[hit.kind] || 'default');
+    if (world.isDecorMode() && hit.kind !== 'decorPlace' && hit.kind !== 'decorRemove' && hit.kind !== 'tree') {
+      U.toast('点树枝才能挂上装饰', 1400);
+    }
+    return hit;
   }
 
   stage.addEventListener('pointerdown', function (e) {
@@ -203,7 +329,7 @@
 
   el.addEventListener('pointerdown', function (e) {
     markInteract();
-    pointers.set(e.pointerId, { x: e.clientX, y: e.clientY, tm: performance.now() });
+    pointers.set(e.pointerId, { x: e.clientX, y: e.clientY, tm: performance.now(), vx: 0, vxAt: 0 });
     try { el.setPointerCapture(e.pointerId); } catch (err) { /* ignore */ }
     if (pointers.size === 1 && e.isPrimary !== false) {
       tap = { x: e.clientX, y: e.clientY, t: performance.now(), id: e.pointerId, moved: false, used: false };
@@ -224,32 +350,52 @@
     const dtm = Math.max(8, nowM - p.tm);
     const spd = Math.hypot(dx, dy) / dtm;        // px / ms
     p.tm = nowM;
-    if (tap && tap.id === e.pointerId && Math.hypot(e.clientX - tap.x, e.clientY - tap.y) > 9) { tap.moved = true; cancelPress(); }
-    if (pointers.size === 1 && pointers.has(e.pointerId)) tryGust(spd);
-    if (pointers.size === 1) {
+    if (tap && tap.id === e.pointerId && Math.hypot(e.clientX - tap.x, e.clientY - tap.y) > 10) { tap.moved = true; cancelPress(); }
+    if (pointers.size === 1 && pointers.has(e.pointerId)) {
+      tryGust(spd);
+      // 记录最近 120ms 的横向速度，松手时判断是否「甩动旋转」
+      if (nowM - p.vxAt > 120) p.vx = 0;
+      p.vx = p.vx * 0.5 + (dx / dtm) * 0.5; p.vxAt = nowM;
       if (!gyro.on) {
         view.tYaw = U.clamp(view.tYaw - dx * 0.0052, -0.62, 0.62);
         view.tPitch = U.clamp(view.tPitch + dy * 0.0036, -0.24, 0.24);
       }
-      p.x = e.clientX; p.y = e.clientY;
     } else if (pointers.size === 2) {
       p.x = e.clientX; p.y = e.clientY;
       const arr = Array.from(pointers.values());
       const d = Math.hypot(arr[0].x - arr[1].x, arr[0].y - arr[1].y);
       view.tZoom = U.clamp(zoomStart * (d / pinchStart), 0.66, 1.9);
     }
+    if (pointers.size === 1) { p.x = e.clientX; p.y = e.clientY; }
     markInteract();
   });
   function endPointer(e) {
     if (!pointers.has(e.pointerId)) return;
+    const p = pointers.get(e.pointerId);
     pointers.delete(e.pointerId);
     if (tap && tap.id === e.pointerId) {
       cancelPress();
-      // 轻点（未拖动、未触发长按、够快、单指）→ 按命中的东西互动
-      if (e.type === 'pointerup' && !tap.moved && !tap.used && performance.now() - tap.t < 380 && pointers.size === 0) {
-        tapAt(tap.x, tap.y);
+      const isUp = e.type === 'pointerup' && !tap.moved && !tap.used && performance.now() - tap.t < 380 && pointers.size === 0;
+      if (isUp) {
+        const now = performance.now();
+        const isDouble = lastTap && now - lastTap.t < 320 && Math.hypot(tap.x - lastTap.x, tap.y - lastTap.y) < 32;
+        lastTap = { x: tap.x, y: tap.y, t: now };
+        const onObject = lastHit && now - lastHitAt < 340 && lastHit.kind !== 'sky' && lastHit.kind !== 'ground';
+        if (isDouble && !onObject && !world.isDecorMode()) {
+          view.tYaw = 0; view.tPitch = 0; view.tZoom = 1;
+          lastTap = null;
+          U.haptic('toggle');
+          U.toast('视角已复位', 1200);
+        } else {
+          tapAt(tap.x, tap.y);
+        }
       }
       tap = null;
+      // 快甩 → 树带着惯性转起来
+      if (e.type === 'pointerup' && pointers.size === 0 && !world.isDecorMode() && p) {
+        const fresh = performance.now() - p.vxAt < 80;
+        if (fresh && Math.abs(p.vx) > 0.9) world.spin(p.vx * 2.2);
+      }
     }
   }
   el.addEventListener('pointerup', endPointer);
@@ -259,85 +405,95 @@
     view.tZoom = U.clamp(view.tZoom * (e.deltaY > 0 ? 0.92 : 1.08), 0.66, 1.9);
     markInteract();
   }, { passive: false });
-  el.addEventListener('dblclick', function () {
-    // 双击到树 / 星星 / 礼物 / 好物上时是在互动，不复位视角
-    if (lastHit && performance.now() - lastHitAt < 450 && lastHit.kind !== 'sky' && lastHit.kind !== 'ground') return;
-    view.tYaw = 0; view.tPitch = 0; view.tZoom = 1;
-    U.toast('视角已复位', 1200);
-  });
 
-  /* ---------- 顶栏信息 ---------- */
-  const gyroText = $('#gyroText'), gyroPill = $('#gyroPill'), zoomPill = $('#zoomPill');
-  U.startClock($('#clock'));
-  let pillTimer = 0;
-
-  function updatePills(now) {
-    const deg = Math.round(view.yaw * 180 / Math.PI);
-    const cm = Math.round(40 / view.zoom);
-    const dir = Math.abs(deg) < 1 ? '正视 0°' : (deg > 0 ? '右视 ' + Math.abs(deg) + '°' : '左视 ' + Math.abs(deg) + '°');
-    zoomPill.textContent = dir + ' · ' + cm + 'cm';
-    if (gyro.on && gyro.hasData) {
-      const g = gyro.rawGamma;
-      gyroText.textContent = '陀螺仪 · ' + (Math.abs(g) < 1.5 ? '水平' : (g > 0 ? '右倾 ' + Math.abs(g).toFixed(0) + '°' : '左倾 ' + Math.abs(g).toFixed(0) + '°'));
-      gyroPill.classList.add('lock'); gyroPill.classList.remove('warn');
-    } else if (gyro.on) {
-      gyroText.textContent = '陀螺仪已开启 · 等待数据';
+  /* ---------- 面板 ---------- */
+  const sheet = $('#sheet'), scrim = $('#scrim'), btnMore = $('#btnMore'), btnStyle = $('#btnStyle');
+  function setSheet(open, scrollTo) {
+    if (open) {
+      U.openPanel(sheet);
+      scrim.hidden = false;
+      btnMore.setAttribute('aria-expanded', 'true');
+      hideHint();
+      if (scrollTo) setTimeout(function () { const s = $(scrollTo); if (s && s.scrollIntoView) { try { s.scrollIntoView({ block: 'start', behavior: U.reduceMotion ? 'auto' : 'smooth' }); } catch (e) { s.scrollIntoView(false); } } }, 60);
     } else {
-      gyroText.textContent = '自动视差 · 拖动环视';
+      U.closePanel(sheet);
+      scrim.hidden = true;
+      btnMore.setAttribute('aria-expanded', 'false');
     }
-    pillTimer = now;
   }
+  btnMore.addEventListener('click', function () { U.haptic('toggle'); setSheet(sheet.open ? false : true); });
+  btnStyle.addEventListener('click', function () { U.haptic('toggle'); setSheet(true, '#secTree'); });
+  $('#sheetClose').addEventListener('click', function () { U.haptic('toggle'); setSheet(false); });
+  scrim.addEventListener('click', function () { setSheet(false); });
+  sheet.addEventListener('cancel', function () { setSheet(false); });
+  // 下拉关闭：按住顶部把手往下拖
+  (function () {
+    const grab = sheet.querySelector('.sheet-head');
+    let startY = 0, dy = 0, dragging = false;
+    grab.addEventListener('pointerdown', function (e) { if (e.target.closest('button, a, input')) return; dragging = true; startY = e.clientY; dy = 0; grab.setPointerCapture(e.pointerId); });
+    grab.addEventListener('pointermove', function (e) { if (!dragging) return; dy = Math.max(0, e.clientY - startY); sheet.style.transform = dy ? 'translateY(' + dy + 'px)' : ''; });
+    grab.addEventListener('pointerup', function () { dragging = false; sheet.style.transform = ''; if (dy > 72) setSheet(false); });
+    grab.addEventListener('pointercancel', function () { dragging = false; sheet.style.transform = ''; });
+  })();
 
-  /* ---------- 面板 / 主题 ---------- */
-  const sheet = $('#sheet'), btnMore = $('#btnMore'), btnGyro = $('#btnGyro');
-  const themeList = $('#themeList');
-  function syncThemeChips() {
-    U.$$('button', themeList).forEach(function (b) {
-      b.classList.toggle('on', b.dataset.theme === world.themeName);
-    });
+  /* ---------- 主题 / 造型 / 好物 ---------- */
+  const themeList = $('#themeList'), treeList = $('#treeList'), propList = $('#propList'), themeSwatch = $('#themeSwatch');
+  function makeChip(text, pressed, color) {
+    const b = document.createElement('button');
+    b.type = 'button'; b.className = 'chip';
+    U.setPressed(b, !!pressed);
+    if (color) { const s = document.createElement('span'); s.className = 'swatch'; s.style.setProperty('--c', color); s.setAttribute('aria-hidden', 'true'); b.appendChild(s); }
+    const c = document.createElement('span'); c.className = 'ico'; c.innerHTML = U.icon('check'); b.appendChild(c);
+    b.appendChild(document.createTextNode(text));
+    return b;
+  }
+  function syncThemeUi() {
+    U.$$('button', themeList).forEach(function (b) { U.setPressed(b, b.dataset.theme === world.themeName); });
+    if (themeSwatch) themeSwatch.style.setProperty('--c', XmasScene.hexCss(XmasScene.THEMES[world.themeName].accent));
   }
   XmasScene.THEME_KEYS.forEach(function (k) {
-    const b = document.createElement('button');
-    b.type = 'button';
+    const b = makeChip(XmasScene.THEMES[k].label, false, XmasScene.hexCss(XmasScene.THEMES[k].accent));
     b.dataset.theme = k;
-    b.textContent = XmasScene.THEMES[k].label;
     b.addEventListener('click', function () {
+      U.haptic('toggle');
       world.setTheme(k);
       prefs.theme = k; U.prefs.set('theme', k);
-      syncThemeChips();
+      syncThemeUi();
       U.toast('主题：' + XmasScene.THEMES[k].label);
     });
     themeList.appendChild(b);
   });
-  syncThemeChips();
-
-  /* ---------- 造型 & 场景好物（chips 多选，本地记住） ---------- */
-  const treeList = $('#treeList'), propList = $('#propList');
   function syncTreeChips(active) {
     const cur = active || world.treeId;
-    U.$$('button', treeList).forEach(function (b) { b.classList.toggle('on', b.dataset.tree === cur); });
+    U.$$('button', treeList).forEach(function (b) { U.setPressed(b, b.dataset.tree === cur); });
   }
   function syncPropChips() {
     const cur = world.getProps();
-    U.$$('button', propList).forEach(function (b) { b.classList.toggle('on', cur.indexOf(b.dataset.prop) >= 0); });
+    U.$$('button', propList).forEach(function (b) { U.setPressed(b, cur.indexOf(b.dataset.prop) >= 0); });
   }
   XmasScene.TREE_KEYS.forEach(function (k) {
-    const b = document.createElement('button');
-    b.type = 'button'; b.dataset.tree = k; b.textContent = XmasScene.TREES[k].label;
+    const b = makeChip(XmasScene.TREES[k].label, false);
+    b.dataset.tree = k;
     b.addEventListener('click', function () {
       if (world.treeId === k) return;
+      U.haptic('toggle');
       markInteract();
+      saveDecor();
       syncTreeChips(k);
-      world.setTree(k).then(function () { syncTreeChips(); syncPropChips(); });
+      world.setTree(k).then(function () {
+        syncTreeChips(); syncPropChips(); syncThemeUi();
+        world.setDecor(U.prefs.get(decorKey(k), []));
+        frame();
+      });
       prefs.tree = k; U.prefs.set('tree', k);
     });
     treeList.appendChild(b);
   });
-  syncTreeChips();
   XmasScene.PROP_KEYS.forEach(function (k) {
-    const b = document.createElement('button');
-    b.type = 'button'; b.dataset.prop = k; b.textContent = XmasScene.PROPS[k].label;
+    const b = makeChip(XmasScene.PROPS[k].label, false);
+    b.className = 'chip multi'; b.dataset.prop = k;
     b.addEventListener('click', function () {
+      U.haptic('toggle');
       markInteract();
       const cur = world.getProps();
       const i = cur.indexOf(k);
@@ -349,52 +505,83 @@
     });
     propList.appendChild(b);
   });
-  syncPropChips();
-  $('#btnTree').addEventListener('click', function () {
-    setSheet(true); hideHint();
-    setTimeout(function () {
-      const el = $('#treeList');
-      if (el && el.scrollIntoView) { try { el.scrollIntoView({ block: 'center', behavior: 'smooth' }); } catch (e) { el.scrollIntoView(false); } }
-    }, 80);
-  });
 
-  function setSheet(open) {
-    sheet.hidden = !open;
-    btnMore.setAttribute('aria-expanded', open ? 'true' : 'false');
+  /* ---------- 自己挂装饰 ---------- */
+  const dock = $('#dock'), tray = $('#tray');
+  let decorType = 'ballRed';
+  function saveDecor() { U.prefs.set(decorKey(world.treeId), world.getDecor()); }
+  function syncTray() {
+    U.$$('.tray-btn[data-decor]', tray).forEach(function (b) { U.setPressed(b, b.dataset.decor === decorType); });
   }
-  btnMore.addEventListener('click', function () { setSheet(sheet.hidden); hideHint(); });
-  $('#sheetClose').addEventListener('click', function () { setSheet(false); });
-  $('#optRotate').checked = !!prefs.rotate;
-  $('#optSnow').checked = !!prefs.snow;
-  $('#optMark').checked = !!prefs.mark;
-  $('#optMusic').checked = !!prefs.music;
-  $('#optRotate').addEventListener('change', function (e) {
-    world.setAutoRotate(e.target.checked);
-    prefs.rotate = e.target.checked; U.prefs.set('rotate', e.target.checked);
+  function setDecorMode(on) {
+    world.setDecorMode(on, decorType);
+    dock.hidden = on; tray.hidden = !on;
+    document.body.classList.toggle('decor', on);
+    if (on) {
+      setSheet(false);
+      showHint('点树枝挂上装饰 · 点已挂的摘下');
+      U.toast('挑一颗装饰，点树枝挂上去', 2200);
+    } else {
+      saveDecor();
+      showHint('');
+      setTimeout(hideHint, 4000);
+    }
+  }
+  U.$$('.tray-btn[data-decor]', tray).forEach(function (b) {
+    b.addEventListener('click', function () {
+      decorType = b.dataset.decor;
+      world.setDecorMode(true, decorType);
+      syncTray();
+      U.haptic('toggle');
+      showHint('点树枝挂上' + XmasScene.DECOR[decorType].label + ' · 点已挂的摘下');
+    });
   });
-  $('#optSnow').addEventListener('change', function (e) {
-    world.setSnow(e.target.checked);
-    prefs.snow = e.target.checked; U.prefs.set('snow', e.target.checked);
+  $('#decorUndo').addEventListener('click', function () { if (world.undoDecor()) { U.haptic('remove'); chime('prop'); } });
+  $('#decorClear').addEventListener('click', function () {
+    if (!world.decorCount()) { U.toast('还没有挂装饰'); return; }
+    world.clearDecor(); U.haptic('remove'); U.toast('装饰已清空', 1200);
   });
-  $('#optMark').addEventListener('change', function (e) {
-    watermark = e.target.checked;
-    prefs.mark = e.target.checked; U.prefs.set('mark', e.target.checked);
-    U.toast(watermark ? '成品将带 Merry Christmas 水印' : '成品水印已关闭', 1400);
+  $('#decorDone').addEventListener('click', function () { U.haptic('toggle'); setDecorMode(false); U.toast('已保存这棵树的装饰', 1500); });
+  $('#btnDecor').addEventListener('click', function () { U.haptic('toggle'); setDecorMode(true); });
+
+  /* ---------- 开关 ---------- */
+  function bindSwitch(id, initial, onChange) {
+    const el = $(id);
+    if (!el) return;
+    el.checked = !!initial;
+    el.addEventListener('change', function (e) { U.haptic('toggle'); onChange(e.target.checked); });
+  }
+  bindSwitch('#optRotate', !!prefs.rotate, function (on) {
+    world.setAutoRotate(on);
+    prefs.rotate = on; U.prefs.set('rotate', on);
   });
-  $('#optMusic').addEventListener('change', function (e) {
-    musicArmed = false;
-    setMusic(e.target.checked, false);
+  bindSwitch('#optSnow', !!prefs.snow, function (on) {
+    world.setSnow(on);
+    prefs.snow = on; U.prefs.set('snow', on);
   });
-  btnGyro.addEventListener('click', function () { requestGyro(); });
+  bindSwitch('#optMark', !!prefs.mark, function (on) {
+    watermark = on;
+    prefs.mark = on; U.prefs.set('mark', on);
+    U.toast(on ? '成品将带 Merry Christmas 水印' : '成品水印已关闭', 1400);
+  });
+  bindSwitch('#optMusic', !!prefs.music, function (on) { musicArmed = false; setMusic(on, false); });
+  if (U.hapticsSupported) {
+    bindSwitch('#optHaptics', prefs.haptics, function (on) { prefs.haptics = on; U.prefs.set('haptics', on); });
+  } else {
+    const row = $('#rowHaptics');
+    if (row) { row.hidden = true; }
+  }
 
   $('#btnTheme').addEventListener('click', function () {
+    U.haptic('toggle');
     const name = world.cycleTheme();
     prefs.theme = name; U.prefs.set('theme', name);
-    syncThemeChips();
+    syncThemeUi();
     U.toast('主题：' + XmasScene.THEMES[name].label);
     markInteract();
   });
   $('#btnClean').addEventListener('click', function () {
+    U.haptic('toggle');
     setSheet(false);
     document.body.classList.add('clean');
     U.toast('轻触屏幕恢复界面', 1600);
@@ -407,6 +594,7 @@
   /* ---------- 拍照 ---------- */
   $('#btnPhoto').addEventListener('click', function () {
     markInteract();
+    U.haptic('tap');
     renderNow(0);
     const src = renderer.domElement;
     const c = document.createElement('canvas');
@@ -416,7 +604,7 @@
     if (watermark) U.drawWatermark(c2, c.width, c.height, wmOpt());
     U.canvasToBlob(c, 'image/png').then(function (blob) {
       if (!blob) { U.toast('导出失败，请重试'); return; }
-      U.showResult(blob, { kind: 'photo', name: 'naked3d-' + Date.now() + '.png' });
+      U.showResult(blob, { kind: 'photo', name: 'xmas-tree-' + Date.now() + '.png' });
     });
   });
 
@@ -432,6 +620,7 @@
   function resetRecUi() {
     btnRec.classList.remove('rec-on');
     recLabel.textContent = '录像';
+    $('#btnPhoto').classList.remove('recording');
   }
   function getRec() {
     if (rec) return rec;
@@ -447,7 +636,7 @@
         resetRecUi();
         if (!blob || blob.size < 800) { U.toast('没有录到画面，请重试'); return; }
         const ext = type.indexOf('mp4') >= 0 ? 'mp4' : 'webm';
-        U.showResult(blob, { kind: 'video', name: 'naked3d-' + Date.now() + '.' + ext });
+        U.showResult(blob, { kind: 'video', name: 'xmas-tree-' + Date.now() + '.' + ext });
       }
     });
     return rec;
@@ -455,27 +644,29 @@
   btnRec.addEventListener('click', function () {
     markInteract();
     if (rec && rec.active) { rec.stop(); return; }
-    if (!window.MediaRecorder) { U.toast('当前浏览器不支持录像，请点右上角用系统浏览器打开'); return; }
+    if (!window.MediaRecorder) { U.toast('当前浏览器不支持录像，请用系统浏览器打开'); return; }
     const r = getRec();
-    r.mime = U.pickVideoMime(fps < 12);          // 低帧率时自动改用 WebM，避免录出空文件
+    r.mime = U.pickVideoMime(guard.fps() < 12);          // 低帧率时自动改用 WebM，避免录出空文件
     if (!r.mime) { U.toast('当前浏览器不支持录像（缺少编码器）'); return; }
     ensureComp();
     if (r.start()) {
       btnRec.classList.add('rec-on');
+      $('#btnPhoto').classList.add('recording');
       recLabel.textContent = '停止 00:00';
+      U.haptic('tap');
       U.toast('开始录像，最长 15 秒', 1600);
     }
   });
 
   /* ---------- 渲染循环 ---------- */
   let last = performance.now();
-  let fps = 60;
+  const guard = U.fpsGuard(function () { downgrade(); }, { limit: 38 });
   function renderNow(dt) {
     const t = performance.now() / 1000;
     // 陀螺仪 / 自动视差
     if (gyro.on && gyro.hasData) {
       view.tYaw = gyro.yaw; view.tPitch = gyro.pitch;
-    } else if (!gyro.on && pointers.size === 0 && (performance.now() - lastInteract > 2600) && !(rec && rec.active)) {
+    } else if (!gyro.on && pointers.size === 0 && (performance.now() - lastInteract > 2600) && !(rec && rec.active) && !U.reduceMotion) {
       view.tYaw = 0.10 * Math.sin(t * 0.55);
       view.tPitch = 0.022 * Math.sin(t * 0.4 + 0.6);
     }
@@ -492,9 +683,10 @@
       view.target.z + Math.cos(view.yaw) * Math.cos(elev) * dist
     );
     camera.lookAt(view.target);
+    camera.updateMatrixWorld();
 
     world.update(dt, t, camera);
-    renderer.render(world.scene, camera);
+    if (composer) composer.render(); else renderer.render(world.scene, camera);
 
     if (rec && rec.active) {
       ensureComp();
@@ -503,31 +695,62 @@
     }
   }
 
+  /* 运行中自适应：持续掉帧就逐级降配（关发光 → 降像素比 → 关阴影 / 减粒子） */
+  function downgrade() {
+    if (!U.perf.downgrade()) return;
+    quality = U.perf.cfg();
+    renderer.setPixelRatio(U.perf.maxDpr());
+    if (bloomPass) bloomPass.enabled = quality.bloom;
+    world.setQuality(quality);
+    document.body.classList.toggle('tier-low', U.perf.tier() === 'low');
+    resize();
+    console.info('[perf] 帧率偏低，降配到', U.perf.tier());
+  }
+
   function loop(now) {
+    requestAnimationFrame(loop);
     const rawDt = (now - last) / 1000;
     const dt = Math.min(0.05, rawDt);
     last = now;
-    if (rawDt > 0.002 && rawDt < 1) fps = fps * 0.85 + (1 / rawDt) * 0.15;
-    renderNow(dt);
-    if (now - pillTimer > 180) updatePills(now);
-    requestAnimationFrame(loop);
+    if (ready) {
+      renderNow(dt);
+      guard.frame(rawDt, now);
+    }
   }
 
   /* ---------- 启动 ---------- */
+  let ready = false;
   resize();
+  buildComposer();
+  syncThemeUi();
+  syncTreeChips(); syncPropChips(); syncTray();
+  if (prefs.motion && !U.motionPermissionNeeded) startMotion(true);
+  syncMusicUi();
   world.readyPromise.then(function () {
     resize();
     syncTreeChips(); syncPropChips();
+    world.setDecor(U.prefs.get(decorKey(world.treeId), []));
     world.popIn();
-    loading.classList.add('hide');
-    setTimeout(function () { loading.remove(); }, 700);
-    hintTimer = setTimeout(hideHint, 8000);
+    U.setProgress(1);
+    ready = true;
+    guard.reset();
+    setTimeout(function () {
+      const l = $('#loading');
+      if (l) { l.classList.add('hide'); setTimeout(function () { l.remove(); }, 700); }
+    }, 250);
+    hintTimer = setTimeout(hideHint, 12000);
+  }).catch(function (err) {
+    console.error(err);
+    U.toast('加载失败，请刷新重试', 3000);
   });
+
   window.__naked.capturePhoto = function () { $('#btnPhoto').click(); };
   window.__naked.toggleRec = function () { btnRec.click(); };
   window.__naked.setMusic = setMusic;
   window.__naked.tapAt = tapAt;
   window.__naked.prefs = prefs;
   window.__naked.getRec = function () { return rec; };
+  window.__naked.view = view;
+  window.__naked.setDecorMode = setDecorMode;
   requestAnimationFrame(function (now) { last = now; loop(now); });
 })();

@@ -1,28 +1,69 @@
-/* pages/ar/ar.js — 真实 AR：camera 实景 + Canvas 2D 透明层叠加 3D 圣诞树（可拖 / 缩放 / 旋转）+ 拍照合成 */
+/* pages/ar/ar.js — 真实 AR：camera 实景 + Canvas 2D 透明层叠加 3D 圣诞树（拖 / 缩放 / 旋转）+ 点按互动 + 拍照合成 */
 const StageLib = require('../../utils/stage.js');
 const Sparks = require('../../utils/sparks.js');
+const kit = require('../../utils/kit.js');
 
-const TAN25 = Math.tan(25 * Math.PI / 180);
 const BASE_SCALE = 1.15;
+const HINT_DEFAULT = '拖动摆放 · 双指缩放 / 旋转 · 点树互动 · 长按许愿灯';
+const HOLD_SHOW = 140;
+const HOLD_MS = 500;
+
+function themeMeta(name) {
+  const th = StageLib.THEMES[name] || StageLib.THEMES.classic;
+  return { key: name, label: th.label, dot: th.dot };
+}
+function themeList(current) {
+  return StageLib.THEME_KEYS.map(function (k) {
+    const th = StageLib.THEMES[k];
+    return { key: k, label: th.label, dot: th.dot, on: k === current };
+  });
+}
 
 Page({
   data: {
     sb: 24,
-    safeBottom: 16,
-    clock: '--:--',
+    safeBottom: 0,
+    ready: false,
     clean: false,
     flash: 'off',
     camError: '',
     toast: '',
+    hint: HINT_DEFAULT,
+    showTip: true,
+    statusText: '',
+    statusCls: '',
+    theme: themeMeta('classic'),
+    themeList: themeList('classic'),
+    sheet: false,
+    sheetMount: false,
+    decor: false,
+    decorType: 'ballRed',
+    decorTypes: [
+      { key: 'ballRed', label: '红球', cls: 'orn orn-red' },
+      { key: 'ballGold', label: '金球', cls: 'orn orn-gold' },
+      { key: 'ballIce', label: '冰蓝球', cls: 'orn orn-ice' },
+      { key: 'star', label: '星星', cls: 'ico ic-star' },
+      { key: 'bell', label: '铃铛', cls: 'ico ic-bell' },
+      { key: 'cane', label: '糖杖', cls: 'ico ic-cane' }
+    ],
+    snow: true,
+    haptics: true,
+    shake: false,
     photo: '',
-    showTip: true
+    press: { on: false, x: 0, y: 0, deg: 0 }
   },
 
   onLoad: function () {
-    let sys = {};
-    try { sys = wx.getSystemInfoSync() || {}; } catch (e) { /* ignore */ }
-    const safeBottom = sys.safeArea && sys.screenHeight ? Math.max(0, sys.screenHeight - sys.safeArea.bottom) : 0;
-    this.setData({ sb: sys.statusBarHeight || 24, safeBottom: safeBottom });
+    const sys = kit.sysInfo();
+    this.sys = sys;
+    this.prefs = kit.loadPrefs();
+    this.prefs.haptics = this.prefs.haptics !== false;
+    const themeName = StageLib.THEMES[this.prefs.theme] ? this.prefs.theme : 'classic';
+    this.setData({
+      sb: sys.sb, safeBottom: sys.safeBottom,
+      theme: themeMeta(themeName), themeList: themeList(themeName),
+      snow: this.prefs.snow !== false, haptics: this.prefs.haptics, shake: !!this.prefs.shake
+    });
     this._toastTimer = null;
     this._tipTimer = null;
   },
@@ -38,24 +79,22 @@ Page({
       this.running = true;
       this.loop();
     }
-    this.startClock();
-    if (!this._tipTimer) {
-      this._tipTimer = setTimeout(() => {
-        if (this.data.showTip) this.setData({ showTip: false });
-      }, 9000);
-    }
+    if (this.stage && this.data.shake) this.startShake(true);
   },
 
   onHide: function () {
     this.running = false;
-    this.stopClock();
+    this.stopShake(true);
+    this.saveDecor();
   },
 
   onUnload: function () {
     this.running = false;
-    this.stopClock();
-    if (this._toastTimer) clearTimeout(this._toastTimer);
+    this.stopShake(true);
+    this.cancelPress();
+    kit.clearToast(this);
     if (this._tipTimer) clearTimeout(this._tipTimer);
+    this.saveDecor();
   },
 
   /* ---------- 画布 ---------- */
@@ -63,39 +102,44 @@ Page({
     const q = wx.createSelectorQuery().in(this);
     q.select('#ar').fields({ node: true, size: true }).exec((res) => {
       const info = res && res[0];
-      if (!info || !info.node) { this.showToast('画布初始化失败'); return; }
-      const sys = wx.getSystemInfoSync();
-      const dpr = Math.min(sys.pixelRatio || 2, 2);
-      const w = info.width, h = info.height;
-      const canvas = info.node;
-      canvas.width = Math.round(w * dpr);
-      canvas.height = Math.round(h * dpr);
-      const ctx = canvas.getContext('2d');
-      ctx.scale(dpr, dpr);
+      if (!info || !info.node) { kit.toast(this, '画布初始化失败', 2400); return; }
+      this.canvas = info.node;
+      this.w = info.width;
+      this.h = info.height;
+      this.applyDpr(this.sys.dpr);
 
-      this.canvas = canvas;
-      this.ctx = ctx;
-      this.w = w; this.h = h; this.dpr = dpr;
-
-      this.stage = StageLib.create();
-      this.stage.state.autoRotate = false;
-      this.stage.state.rotateSpeed = 0.2;
-      this.stage.anchor.x = 0;
-      this.stage.anchor.y = 0;
-      this.stage.anchor.z = 0;
-      this.stage.anchor.rotY = 0;
-      this.stage.anchor.scale = BASE_SCALE;
+      const stage = this.stage = StageLib.create();
+      stage.setTheme(this.data.theme.key);
+      stage.state.inset = { top: this.sys.sb + 72, bottom: this.sys.safeBottom + 176 };
+      stage.state.snowOn = this.data.snow;
+      stage.state.autoRotate = false;
+      stage.state.rotateSpeed = 0.2;
+      stage.anchor.scale = BASE_SCALE;
+      stage.setDecor(kit.storage.get('xmas.decor', []));
       this.userScale = 1;
+      stage.popIn();
 
+      this.sparks = Sparks.create();
+      this.sparks.setPalette(stage.theme());
       this.touching = false;
       this.lastInteract = 0;
+      this.quality = 'high';
+      this._perfAvg = 0.016;
+      this._perfSlowSince = 0;
       this.last = Date.now();
-      this.pillAt = 0;
-      this.sparks = Sparks.create();
-      this.sparks.setPalette(this.stage.theme());
       this.running = true;
       this.loop();
+      if (this.data.shake) this.startShake(true);
+      this._tipTimer = setTimeout(() => { if (this.data.showTip) this.setData({ showTip: false }); }, 9000);
     });
+  },
+
+  applyDpr: function (dpr) {
+    this.dpr = dpr;
+    this.canvas.width = Math.max(2, Math.round(this.w * dpr));
+    this.canvas.height = Math.max(2, Math.round(this.h * dpr));
+    this.ctx = this.canvas.getContext('2d');
+    this.ctx.scale(dpr, dpr);
   },
 
   loop: function () {
@@ -110,80 +154,83 @@ Page({
 
   frame: function () {
     const now = Date.now();
-    let dt = (now - this.last) / 1000;
+    const rawDt = (now - this.last) / 1000;
+    let dt = rawDt;
     this.last = now;
     if (!(dt > 0)) dt = 0.016;
     if (dt > 0.05) dt = 0.05;
     // 空闲时缓慢自转展示
-    const idle = !this.touching && (now - this.lastInteract > 2600);
-    this.stage.state.autoRotate = idle;
+    this.stage.state.autoRotate = !this.touching && (now - this.lastInteract > 2600) && !this.data.decor;
     this.stage.update(dt);
     this.stage.draw(this.ctx, this.w, this.h, 'ar');
     if (this.sparks) { this.sparks.update(dt); this.sparks.draw(this.ctx); }
+    if (!this.data.ready) this.setData({ ready: true });
+    this.watchPerf(now, rawDt);
   },
 
-  /* 世界单位 / 屏幕像素（与 stage.js 的 AR 相机取景保持一致） */
+  watchPerf: function (now, rawDt) {
+    if (!(rawDt > 0.002 && rawDt < 1)) return;
+    this._perfAvg = this._perfAvg * 0.92 + rawDt * 0.08;
+    if (this._perfAvg > 0.032) {
+      if (!this._perfSlowSince) this._perfSlowSince = now;
+      else if (now - this._perfSlowSince > 2200) {
+        this._perfSlowSince = 0;
+        if (this.quality === 'high') {
+          this.quality = 'low';
+          this.stage.setQuality('low');
+          if (this.dpr > 1.01) this.applyDpr(1);
+          console.info('[perf] 帧率偏低，已降配');
+        }
+      }
+    } else this._perfSlowSince = 0;
+  },
+
+  /* 世界单位 / 屏幕像素（与 stage.js 的取景保持一致） */
   worldPerPx: function () {
-    const bs = this.stage.state.baseScale;
-    const aspect = this.w / this.h;
-    const ringW = 0.39 * 2 * bs * 1.08;
-    const d = Math.max((bs * 1.16 + 0.10) / (2 * TAN25), ringW / (0.94 * 2 * TAN25 * aspect));
-    return (2 * TAN25 * d) / this.h;
+    const S = this.stage.state;
+    if (!S.cam) return 0.002;
+    return S.dist / S.cam.focal;
   },
 
-  /* ---------- 时钟 / 提示 ---------- */
-  startClock: function () {
-    this.stopClock();
-    this.tickClock();
-    this._clockTimer = setInterval(() => this.tickClock(), 10000);
-  },
-  stopClock: function () {
-    if (this._clockTimer) { clearInterval(this._clockTimer); this._clockTimer = null; }
-  },
-  tickClock: function () {
-    const d = new Date();
-    const p = (n) => (n < 10 ? '0' + n : '' + n);
-    const clock = p(d.getHours()) + ':' + p(d.getMinutes());
-    if (clock !== this.data.clock) this.setData({ clock: clock });
-  },
-  showToast: function (text, ms) {
-    if (this._toastTimer) clearTimeout(this._toastTimer);
-    this.setData({ toast: text });
-    this._toastTimer = setTimeout(() => { this.setData({ toast: '' }); }, ms || 1800);
-  },
-
-  /* ---------- 手势：摆放 ---------- */
+  /* ---------- 手势：摆放 / 长按 / 双击复位 ---------- */
   onTouchStart: function (e) {
-    if (this.data.clean) { this.setData({ clean: false }); return; }
+    if (this.data.clean) { this.setData({ clean: false }); kit.haptic(this, 'toggle'); return; }
     if (this.data.showTip) { this.setData({ showTip: false }); if (this._tipTimer) clearTimeout(this._tipTimer); }
     this.touching = true;
     this.lastInteract = Date.now();
     const ts = e.touches || [];
     if (ts.length === 1) {
       const now = Date.now();
-      if (this._lastTap && now - this._lastTap < 300 && this._tapMoved !== true) {
-        this.resetAnchor();
+      const x = ts[0].clientX, y = ts[0].clientY;
+      if (this._lastTap && now - this._lastTap < 300 && !this._tapMoved) {
         this._lastTap = 0;
+        this._downT = 0;
+        this.cancelPress();
+        this.resetAnchor();
       } else {
         this._lastTap = now;
         this._tapMoved = false;
         this._moveAcc = 0;
+        this._downX = x; this._downY = y; this._downT = now; this._downMoved = false;
+        this.startPress(x, y);
       }
-      this._tx = ts[0].clientX; this._ty = ts[0].clientY;
-      this._downX = ts[0].clientX; this._downY = ts[0].clientY; this._downT = Date.now(); this._downMoved = false;
+      this._tx = x; this._ty = y;
     } else if (ts.length >= 2) {
-      this._tapMoved = true; this._downMoved = true;
+      this._tapMoved = true;
+      this._downMoved = true;
+      this.cancelPress();
       const a = ts[0], b = ts[1];
       this._pinch = {
         d: Math.hypot(b.clientX - a.clientX, b.clientY - a.clientY) || 1,
         ang: Math.atan2(b.clientY - a.clientY, b.clientX - a.clientX),
-        cx: (a.clientX + b.clientX) / 2, cy: (a.clientY + b.clientY) / 2,
+        cx: (a.clientX + b.clientX) / 2, cy: (a.clientY + a.clientY) / 2,
         scale0: this.userScale,
         rot0: this.stage.anchor.rotY,
         x0: this.stage.anchor.x, y0: this.stage.anchor.y
       };
     }
   },
+
   onTouchMove: function (e) {
     const ts = e.touches || [];
     this.lastInteract = Date.now();
@@ -192,7 +239,7 @@ Page({
     if (ts.length === 1 && this._tx !== undefined) {
       const dx = ts[0].clientX - this._tx, dy = ts[0].clientY - this._ty;
       this._moveAcc = (this._moveAcc || 0) + Math.abs(dx) + Math.abs(dy);
-      if (this._moveAcc > 10) { this._tapMoved = true; this._downMoved = true; }
+      if (this._moveAcc > 10) { this._tapMoved = true; this._downMoved = true; this.cancelPress(); }
       A.x = Math.max(-0.75, Math.min(0.75, A.x + dx * k));
       A.y = Math.max(-0.35, Math.min(0.95, A.y - dy * k));
       this._tx = ts[0].clientX; this._ty = ts[0].clientY;
@@ -201,7 +248,7 @@ Page({
       const p = this._pinch;
       const d = Math.hypot(b.clientX - a.clientX, b.clientY - a.clientY) || 1;
       const ang = Math.atan2(b.clientY - a.clientY, b.clientX - a.clientX);
-      const cx = (a.clientX + b.clientX) / 2, cy = (a.clientY + b.clientY) / 2;
+      const cx = (a.clientX + b.clientX) / 2, cy = (a.clientY + a.clientY) / 2;
       this.userScale = Math.max(0.55, Math.min(1.7, p.scale0 * d / p.d));
       A.scale = BASE_SCALE * this.userScale;
       A.rotY = p.rot0 - (ang - p.ang);
@@ -209,20 +256,82 @@ Page({
       A.y = Math.max(-0.35, Math.min(0.95, p.y0 - (cy - p.cy) * k));
     }
   },
+
   onTouchEnd: function (e) {
     const ts = e.touches || [];
     if (ts.length === 1) {
       this._tx = ts[0].clientX; this._ty = ts[0].clientY;
       this._pinch = null;
-    } else if (ts.length === 0) {
-      this.touching = false;
-      this._tx = undefined; this._ty = undefined;
-      this._pinch = null;
-      // 轻点（未拖动、够快）→ 撒星尘
-      if (!this._downMoved && this._downT && Date.now() - this._downT < 380 && this.sparks) {
-        this.sparks.burst(this._downX, this._downY);
+      return;
+    }
+    if (ts.length !== 0) return;
+    this.touching = false;
+    this._tx = undefined; this._ty = undefined;
+    this._pinch = null;
+    this.cancelPress();
+    if (!this._downMoved && this._downT && Date.now() - this._downT < 380) {
+      this.onTap(this._downX, this._downY);
+    }
+    this._downT = 0;
+  },
+
+  startPress: function (x, y) {
+    this.cancelPress();
+    this._pressShow = setTimeout(() => {
+      if (this._tapMoved || !this.touching) return;
+      this.setData({ press: { on: true, x: x, y: y, deg: 0 } });
+      const t0 = Date.now();
+      this._pressTick = setInterval(() => {
+        const p = Math.min(1, (Date.now() - t0) / (HOLD_MS - HOLD_SHOW));
+        if (!this.touching || this._tapMoved) { this.cancelPress(); return; }
+        this.setData({ 'press.deg': Math.round(p * 360) });
+        if (p >= 1) {
+          this._downMoved = true;
+          this.cancelPress();
+          this.stage.wishLantern();
+          kit.haptic(this, 'hold');
+          kit.toast(this, '许愿灯已放飞', 1400);
+        }
+      }, 40);
+    }, HOLD_SHOW);
+  },
+
+  cancelPress: function () {
+    if (this._pressShow) { clearTimeout(this._pressShow); this._pressShow = null; }
+    if (this._pressTick) { clearInterval(this._pressTick); this._pressTick = null; }
+    if (this.data.press.on) this.setData({ 'press.on': false });
+  },
+
+  /* 轻点：命中树 / 星星 / 礼物 / 自己挂的装饰 */
+  onTap: function (x, y) {
+    const stage = this.stage, sp = this.sparks;
+    if (!stage || !sp) return;
+    const hit = stage.hitTest(x, y);
+    if (stage.isDecorMode()) {
+      if (hit.kind === 'tree') {
+        if (stage.placeDecor(hit)) { kit.haptic(this, 'place'); sp.burst(x, y, 10); }
+      } else if (hit.kind === 'decor') {
+        stage.removeDecor(hit.index);
+        kit.haptic(this, 'remove');
+        sp.burst(hit.x, hit.y, 12);
+      } else {
+        kit.toast(this, '点树枝才能挂上装饰', 1400);
       }
-      this._downT = 0;
+      return;
+    }
+    if (hit.kind === 'tree') {
+      stage.wobble();
+      kit.haptic(this, 'tap');
+    } else if (hit.kind === 'star') {
+      stage.pulseStar();
+      sp.burst(hit.x, hit.y, 36, 'star');
+      kit.haptic(this, 'star');
+    } else if (hit.kind === 'gift') {
+      sp.burst(hit.x, hit.y, 16);
+      kit.haptic(this, 'tap');
+    } else {
+      sp.burst(x, y, 18);
+      kit.haptic(this, 'tap');
     }
   },
 
@@ -231,20 +340,18 @@ Page({
     A.x = 0; A.y = 0; A.z = 0; A.rotY = 0;
     this.userScale = 1;
     A.scale = BASE_SCALE;
-    this.showToast('已复位', 1100);
+    this.stage.popIn();
+    kit.haptic(this, 'toggle');
+    kit.toast(this, '已复位', 1100);
   },
+  onReset: function () { if (this.stage) this.resetAnchor(); },
 
   /* ---------- 按钮 ---------- */
-  onReset: function () { this.resetAnchor(); },
-  onClean: function () {
-    this.setData({ clean: !this.data.clean });
-    if (this.data.clean) setTimeout(() => { if (this.data.clean) this.showToast('轻触屏幕恢复界面', 1500); }, 50);
-  },
   onFlash: function () {
+    kit.haptic(this, 'toggle');
     const next = this.data.flash === 'off' ? 'torch' : 'off';
-    this.setData({ flash: next }, () => {
-      this.showToast(next === 'torch' ? '已开启补光（部分机型不支持）' : '已关闭补光', 1400);
-    });
+    this.setData({ flash: next });
+    kit.toast(this, next === 'torch' ? '已开启补光（部分机型不支持）' : '已关闭补光', 1400);
   },
   onBack: function () { wx.navigateBack({ fail: () => wx.reLaunch({ url: '/pages/index/index' }) }); },
   onCamError: function (e) {
@@ -252,43 +359,162 @@ Page({
     this.setData({ camError: msg });
   },
   onOpenSetting: function () {
-    if (wx.openSetting) {
-      wx.openSetting({ complete: () => { this.setData({ camError: '' }); } });
+    if (wx.openSetting) wx.openSetting({ complete: () => { this.setData({ camError: '' }); } });
+  },
+  noop: function () {},
+
+  /* ---------- 主题 / 面板 / 开关 ---------- */
+  applyTheme: function (name, quiet) {
+    const stage = this.stage;
+    if (!stage || !StageLib.THEMES[name]) return;
+    stage.setTheme(name);
+    this.prefs.theme = name;
+    kit.savePrefs(this.prefs);
+    this.sparks.setPalette(stage.theme());
+    this.setData({ theme: themeMeta(name), themeList: themeList(name) });
+    if (!quiet) {
+      kit.haptic(this, 'toggle');
+      kit.toast(this, '主题：' + StageLib.THEMES[name].label, 1300);
     }
+  },
+  onThemePick: function (e) {
+    const key = e.currentTarget.dataset.key;
+    if (key && key !== this.data.theme.key) this.applyTheme(key);
+  },
+  onMore: function () {
+    kit.haptic(this, 'tap');
+    this.setData({ sheetMount: true }, () => this.setData({ sheet: true }));
+  },
+  onSheetClose: function () {
+    if (!this.data.sheet) return;
+    this.setData({ sheet: false });
+    setTimeout(() => { if (!this.data.sheet) this.setData({ sheetMount: false }); }, 380);
+  },
+  savePref: function (key, value) {
+    this.prefs[key] = value;
+    kit.savePrefs(this.prefs);
+  },
+  onSwitchSnow: function (e) {
+    const on = !!e.detail.value;
+    this.stage.state.snowOn = on;
+    this.savePref('snow', on);
+    this.setData({ snow: on });
+    kit.haptic(this, 'toggle');
+  },
+  onSwitchHaptics: function (e) {
+    const on = !!e.detail.value;
+    this.savePref('haptics', on);
+    this.setData({ haptics: on });
+    if (on) kit.haptic(this, 'star');
+  },
+  onSwitchShake: function (e) {
+    const on = !!e.detail.value;
+    this.savePref('shake', on);
+    this.setData({ shake: on });
+    if (on) this.startShake(false); else this.stopShake(false);
+  },
+  onClean: function () {
+    kit.haptic(this, 'toggle');
+    this.onSheetClose();
+    this.setData({ clean: true });
+    setTimeout(() => { if (this.data.clean) kit.toast(this, '轻触屏幕恢复界面', 1500); }, 380);
+  },
+
+  /* ---------- 摇一摇 ---------- */
+  startShake: function (silent) {
+    if (this.shakeWatch) return;
+    const page = this;
+    this.shakeWatch = kit.watchShake(function () {
+      if (!page.stage) return;
+      page.stage.gust();
+      kit.haptic(page, 'shake');
+      kit.toast(page, '摇出一阵雪暴', 1300);
+    });
+    if (!this.shakeWatch) {
+      this.savePref('shake', false);
+      this.setData({ shake: false });
+      if (!silent) kit.toast(this, '当前环境不支持摇一摇', 1800);
+      return;
+    }
+    if (!silent) kit.toast(this, '摇一摇已开启', 1300);
+  },
+  stopShake: function (silent) {
+    if (!this.shakeWatch) return;
+    this.shakeWatch.stop();
+    this.shakeWatch = null;
+    if (!silent) kit.toast(this, '摇一摇已关闭', 1200);
+  },
+
+  /* ---------- 自己挂装饰 ---------- */
+  onDecorStart: function () {
+    kit.haptic(this, 'toggle');
+    this.onSheetClose();
+    this.stage.setDecorMode(true, this.data.decorType);
+    this.setData({ decor: true, hint: '点树枝挂上' + StageLib.DECOR[this.data.decorType].label + ' · 点已挂的摘下' });
+    kit.toast(this, '挑一颗装饰，点树枝挂上去', 2000);
+  },
+  onDecorType: function (e) {
+    const key = e.currentTarget.dataset.key;
+    if (!StageLib.DECOR[key]) return;
+    this.stage.setDecorMode(true, key);
+    kit.haptic(this, 'toggle');
+    this.setData({ decorType: key, hint: '点树枝挂上' + StageLib.DECOR[key].label + ' · 点已挂的摘下' });
+  },
+  onDecorUndo: function () {
+    if (this.stage.undoDecor()) { kit.haptic(this, 'remove'); kit.toast(this, '已撤销上一件', 1100); }
+    else kit.toast(this, '还没有挂装饰', 1100);
+  },
+  onDecorClear: function () {
+    if (!this.stage.decorCount()) { kit.toast(this, '还没有挂装饰', 1100); return; }
+    this.stage.clearDecor();
+    kit.haptic(this, 'remove');
+    kit.toast(this, '装饰已清空', 1200);
+  },
+  saveDecor: function () {
+    if (!this.stage) return;
+    kit.storage.set('xmas.decor', this.stage.getDecor());
+  },
+  onDecorDone: function () {
+    kit.haptic(this, 'toggle');
+    this.stage.setDecorMode(false);
+    this.saveDecor();
+    this.setData({ decor: false, hint: '' });
+    kit.toast(this, '已保存这棵树的装饰', 1500);
   },
 
   /* ---------- 拍照：相机照片 + 透明 3D 画布合成 ---------- */
   onPhoto: function () {
-    if (!this.camCtx) { this.showToast('当前环境不支持拍照'); return; }
-    if (this.taking) return;
+    if (!this.camCtx) { kit.toast(this, '当前环境不支持拍照', 1800); return; }
+    if (this.taking || !this.canvas) return;
     this.taking = true;
-    this.showToast('拍照中…', 800);
+    kit.haptic(this, 'tap');
+    kit.toast(this, '拍照中…', 800);
     try {
       this.camCtx.takePhoto({
         quality: 'high',
         success: (res) => {
           if (res && res.tempImagePath) this.compositePhoto(res.tempImagePath);
-          else { this.taking = false; this.showToast('拍照失败，请重试'); }
+          else { this.taking = false; kit.toast(this, '拍照失败，请重试', 1800); }
         },
         fail: (err) => {
           this.taking = false;
-          this.showToast('拍照失败：' + ((err && err.errMsg) || '未知原因'), 2200);
+          kit.toast(this, '拍照失败：' + ((err && err.errMsg) || '未知原因'), 2200);
         }
       });
     } catch (e) {
       this.taking = false;
-      this.showToast('拍照失败：' + ((e && e.message) || ''));
+      kit.toast(this, '拍照失败：' + ((e && e.message) || ''), 2200);
     }
   },
   compositePhoto: function (photoPath) {
-    const w = this.w, h = this.h, dpr = this.dpr;
-    const outW = Math.round(w * dpr), outH = Math.round(h * dpr);
+    const outW = Math.round(this.w * this.dpr), outH = Math.round(this.h * this.dpr);
     try {
       if (!wx.createOffscreenCanvas) throw new Error('no offscreen canvas');
       const off = wx.createOffscreenCanvas({ type: '2d', width: outW, height: outH });
       const octx = off.getContext('2d');
       const img = off.createImage();
-      img.onload = () => {
+      const self = this;
+      img.onload = function () {
         try {
           // 相机照片按 cover 铺满画面（与 camera 预览的裁切方式一致）
           const iw = img.width, ih = img.height;
@@ -297,37 +523,39 @@ Page({
           octx.fillStyle = '#000';
           octx.fillRect(0, 0, outW, outH);
           octx.drawImage(img, (outW - dw) / 2, (outH - dh) / 2, dw, dh);
-          // 再叠加透明 3D 画布
-          try { octx.drawImage(this.canvas, 0, 0, outW, outH); } catch (e2) { /* 叠加失败则仅用实景 */ }
+          // 再叠加透明 3D 画布，最后写落款
+          try { self.frame(); octx.drawImage(self.canvas, 0, 0, outW, outH); } catch (e2) { /* 叠加失败则仅用实景 */ }
+          try { kit.drawWatermark(octx, outW, outH, self.stage.theme().accent, self.sys.safeBottom * self.dpr); } catch (e3) { /* ignore */ }
           wx.canvasToTempFilePath({
             canvas: off,
             fileType: 'png',
-            success: (r) => {
-              this.taking = false;
-              if (r && r.tempFilePath) this.setData({ photo: r.tempFilePath });
-              else this.fallbackPhoto(photoPath);
+            success: function (r) {
+              self.taking = false;
+              if (r && r.tempFilePath) self.setData({ photo: r.tempFilePath });
+              else self.fallbackPhoto(photoPath);
             },
-            fail: () => this.fallbackPhoto(photoPath)
-          }, this);
+            fail: function () { self.fallbackPhoto(photoPath); }
+          }, self);
         } catch (e) {
-          this.fallbackPhoto(photoPath);
+          self.fallbackPhoto(photoPath);
         }
       };
-      img.onerror = () => this.fallbackPhoto(photoPath);
+      img.onerror = function () { self.fallbackPhoto(photoPath); };
       img.src = photoPath;
     } catch (e) {
-      this.fallbackPhoto(photoPath, e);
+      this.fallbackPhoto(photoPath);
     }
   },
   fallbackPhoto: function (photoPath) {
     this.taking = false;
     this.setData({ photo: photoPath });
-    this.showToast('当前微信版本不支持叠加合成，已使用实景照片', 2400);
+    kit.toast(this, '当前微信版本不支持叠加合成，已使用实景照片', 2400);
   },
   onClosePhoto: function () { this.setData({ photo: '' }); },
   onSharePhoto: function () {
     const path = this.data.photo;
     if (!path) return;
+    kit.haptic(this, 'tap');
     if (wx.showShareImageMenu) {
       wx.showShareImageMenu({ path: path, fail: () => this.previewPhoto(path) });
     } else {
@@ -335,7 +563,6 @@ Page({
     }
   },
   previewPhoto: function (path) { wx.previewImage({ urls: [path], current: path }); },
-  noop: function () {},
 
   onShareAppMessage: function () {
     return { title: '我在桌上放了一棵 AR 圣诞树', path: '/pages/index/index' };

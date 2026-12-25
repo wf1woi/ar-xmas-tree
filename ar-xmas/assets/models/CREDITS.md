@@ -30,5 +30,7 @@ CC0 1.0 Universal：可免费用于个人与商业项目、可修改与再分发
 
 - `tex-tree.png`：原版树的贴图（随 MIT 仓库提供）。
 - 三维引擎：three.js r128（MIT，`assets/lib/three.min.js`、`GLTFLoader.js`）。
+- 后期辉光：three.js r128 的 `examples/js/postprocessing` 与 `examples/js/shaders`（MIT），放在 `assets/lib/post/`：EffectComposer、RenderPass、UnrealBloomPass、ShaderPass、CopyShader、LuminosityHighPassShader。three.js 的许可证全文见 `assets/lib/LICENSE-three.txt`。
+- 界面线条图标：[Lucide](https://lucide.dev)（ISC License；其中一部分图标源自 Feather，MIT）。许可证全文见 `assets/lib/LICENSE-lucide.txt`。H5 的图标内联在 `js/util.js`；小程序的在 `ar-xmas-miniprogram/styles/icons.wxss`，由仓库根目录的 `tools/gen-icons.js` 生成。
 - 标记追踪：AR.js 3.4.5（MIT，`assets/lib/ar-threex.js`）、Hiro 标记图与 `camera_para.dat`（AR.js 仓库）。
-- 其余视觉与音频（彩球、双路彩灯、枝头挂饰、糖杖、金铃铛、蝴蝶结、礼物盒、光环舞台、极光幕、流星、弯月、星云、星座连线、六角雪花、旋绕星尘、星尘爆裂、地面烟花、许愿灯、水印、Jingle Bells 铃声与互动音效）全部为本项目程序化生成，无额外第三方素材与版权音频。
+- 其余视觉与音频（彩球、双路彩灯、枝头挂饰、糖杖、金铃铛、蝴蝶结、礼物盒、光环舞台、雪地与树影、远景林线、极光幕、流星、弯月、星幕、星尘、地面烟花、许愿灯、水印、Jingle Bells 铃声与互动音效）全部为本项目程序化生成，无额外第三方素材与版权音频。

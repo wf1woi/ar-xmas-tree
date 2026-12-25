@@ -1,26 +1,69 @@
-/* pages/naked/naked.js — 裸眼 3D 舞台（Canvas 2D 软件渲染 + 陀螺仪/手势视差 + 拍照分享） */
+/* pages/naked/naked.js — 裸眼 3D 舞台（Canvas 2D 软件渲染 + 陀螺仪 / 手势视差 + 拍照分享）
+ * 手势：单指拖动环视、双指缩放、轻点互动、长按放许愿灯、横向甩动让树转起来、双击复位、摇一摇下雪暴。 */
 const StageLib = require('../../utils/stage.js');
 const Sparks = require('../../utils/sparks.js');
+const kit = require('../../utils/kit.js');
+
 const RAD = Math.PI / 180;
+const HINT_DEFAULT = '点树、星星、礼物都有反应 · 长按放许愿灯 · 摇一摇下雪';
+const HOLD_SHOW = 140;      // 按下多久出现进度环
+const HOLD_MS = 500;        // 按住多久触发许愿灯
+
+function themeMeta(name) {
+  const th = StageLib.THEMES[name] || StageLib.THEMES.classic;
+  return { key: name, label: th.label, dot: th.dot };
+}
+function themeList(current) {
+  return StageLib.THEME_KEYS.map(function (k) {
+    const th = StageLib.THEMES[k];
+    return { key: k, label: th.label, dot: th.dot, on: k === current };
+  });
+}
 
 Page({
   data: {
     sb: 24,
-    safeBottom: 16,
-    statusText: '自动视差 · 拖动环视',
-    viewText: '正视 0° · 40cm',
-    clock: '--:--',
-    gyroOn: false,
+    safeBottom: 0,
+    ready: false,
+    loading: true,
     clean: false,
     toast: '',
-    photo: ''
+    hint: HINT_DEFAULT,
+    statusText: '',
+    theme: themeMeta('classic'),
+    themeList: themeList('classic'),
+    sheet: false,
+    sheetMount: false,
+    decor: false,
+    decorType: 'ballRed',
+    decorTypes: [
+      { key: 'ballRed', label: '红球', cls: 'orn orn-red' },
+      { key: 'ballGold', label: '金球', cls: 'orn orn-gold' },
+      { key: 'ballIce', label: '冰蓝球', cls: 'orn orn-ice' },
+      { key: 'star', label: '星星', cls: 'ico ic-star' },
+      { key: 'bell', label: '铃铛', cls: 'ico ic-bell' },
+      { key: 'cane', label: '糖杖', cls: 'ico ic-cane' }
+    ],
+    snow: true,
+    haptics: true,
+    shake: false,
+    gyroOn: false,
+    photo: '',
+    press: { on: false, x: 0, y: 0, deg: 0 }
   },
 
+  /* ---------- 生命周期 ---------- */
   onLoad: function () {
-    let sys = {};
-    try { sys = wx.getSystemInfoSync() || {}; } catch (e) { /* ignore */ }
-    const safeBottom = sys.safeArea && sys.screenHeight ? Math.max(0, sys.screenHeight - sys.safeArea.bottom) : 0;
-    this.setData({ sb: sys.statusBarHeight || 24, safeBottom: safeBottom });
+    const sys = kit.sysInfo();
+    this.sys = sys;
+    this.prefs = kit.loadPrefs();
+    this.prefs.haptics = this.prefs.haptics !== false;
+    const themeName = StageLib.THEMES[this.prefs.theme] ? this.prefs.theme : 'classic';
+    this.setData({
+      sb: sys.sb, safeBottom: sys.safeBottom,
+      theme: themeMeta(themeName), themeList: themeList(themeName),
+      snow: this.prefs.snow !== false, haptics: this.prefs.haptics, shake: !!this.prefs.shake
+    });
     this._toastTimer = null;
   },
 
@@ -34,20 +77,24 @@ Page({
       this.running = true;
       this.loop();
     }
-    this.startClock();
+    if (this.stage && this.data.shake) this.startShake(true);
   },
 
   onHide: function () {
     this.running = false;
-    this.stopClock();
+    this.stopShake(true);
     this.stopGyro(true);
+    this.saveDecor();
   },
 
   onUnload: function () {
     this.running = false;
-    this.stopClock();
+    this.stopShake(true);
     this.stopGyro(true);
-    if (this._toastTimer) clearTimeout(this._toastTimer);
+    this.cancelPress();
+    kit.clearToast(this);
+    if (this._hintTimer) clearTimeout(this._hintTimer);
+    this.saveDecor();
   },
 
   /* ---------- 画布与循环 ---------- */
@@ -55,32 +102,52 @@ Page({
     const q = wx.createSelectorQuery().in(this);
     q.select('#stage').fields({ node: true, size: true }).exec((res) => {
       const info = res && res[0];
-      if (!info || !info.node) { this.showToast('画布初始化失败'); return; }
-      const sys = wx.getSystemInfoSync();
-      const dpr = Math.min(sys.pixelRatio || 2, 2);
-      const w = info.width, h = info.height;
-      const canvas = info.node;
-      canvas.width = Math.round(w * dpr);
-      canvas.height = Math.round(h * dpr);
-      const ctx = canvas.getContext('2d');
-      ctx.scale(dpr, dpr);
+      if (!info || !info.node) { this.setData({ loading: false, ready: true }); kit.toast(this, '画布初始化失败', 2400); return; }
+      this.canvas = info.node;
+      this.w = info.width;
+      this.h = info.height;
+      this.applyDpr(this.sys.dpr);
 
-      this.canvas = canvas;
-      this.ctx = ctx;
-      this.w = w; this.h = h; this.dpr = dpr;
-      this.stage = StageLib.create();
+      const stage = this.stage = StageLib.create();
+      stage.setTheme(this.data.theme.key);
+      stage.state.inset = { top: this.sys.sb + 76, bottom: this.sys.safeBottom + 176 };
+      stage.state.snowOn = this.data.snow;
+      // 静态背景（夜空 / 月亮 / 树线 / 雪地）画进离屏画布缓存，每帧只贴一张图
+      try {
+        if (wx.createOffscreenCanvas) {
+          stage.setLayerFactory((w, h) => {
+            const c = wx.createOffscreenCanvas({ type: '2d', width: Math.max(2, Math.round(w * this.dpr)), height: Math.max(2, Math.round(h * this.dpr)) });
+            return { canvas: c, ctx: c.getContext('2d'), dpr: this.dpr };
+          });
+        }
+      } catch (e) { /* 没有离屏画布就每帧直接画 */ }
+      stage.setDecor(kit.storage.get('xmas.decor', []));
+      stage.popIn();
+
       this.view = { yaw: 0, pitch: 0, tYaw: 0, tPitch: 0, zoom: 1, tZoom: 1 };
+      this.sparks = Sparks.create();
+      this.sparks.setPalette(stage.theme());
       this.lastInteract = 0;
       this.touching = false;
       this.gyroOn = false;
       this.gyroData = null;
+      this.quality = 'high';
+      this._perfAvg = 0.016;
+      this._perfSlowSince = 0;
       this.last = Date.now();
-      this.pillAt = 0;
-      this.sparks = Sparks.create();
-      this.sparks.setPalette(this.stage.theme());
       this.running = true;
       this.loop();
+      if (this.data.shake) this.startShake(true);
+      this._hintTimer = setTimeout(() => { if (!this.data.decor) this.setData({ hint: '' }); }, 10000);
     });
+  },
+
+  applyDpr: function (dpr) {
+    this.dpr = dpr;
+    this.canvas.width = Math.max(2, Math.round(this.w * dpr));
+    this.canvas.height = Math.max(2, Math.round(this.h * dpr));
+    this.ctx = this.canvas.getContext('2d');
+    this.ctx.scale(dpr, dpr);
   },
 
   loop: function () {
@@ -95,7 +162,8 @@ Page({
 
   frame: function () {
     const now = Date.now();
-    let dt = (now - this.last) / 1000;
+    const rawDt = (now - this.last) / 1000;
+    let dt = rawDt;
     this.last = now;
     if (!(dt > 0)) dt = 0.016;
     if (dt > 0.05) dt = 0.05;
@@ -122,191 +190,390 @@ Page({
     this.stage.draw(this.ctx, this.w, this.h, 'stage');
     if (this.sparks) { this.sparks.update(dt); this.sparks.draw(this.ctx); }
 
-    if (now - this.pillAt > 180) {
-      this.pillAt = now;
-      this.updatePills();
+    if (!this.data.ready) {
+      this.setData({ ready: true });
+      setTimeout(() => { if (this.data.loading) this.setData({ loading: false }); }, 600);
     }
+    this.watchPerf(now, rawDt);
   },
 
-  updatePills: function () {
-    const deg = Math.round(this.view.yaw * 180 / Math.PI);
-    const dir = Math.abs(deg) < 1 ? '正视 0°' : (deg > 0 ? '右视 ' + Math.abs(deg) + '°' : '左视 ' + Math.abs(deg) + '°');
-    const viewText = dir + ' · ' + Math.round(40 / this.view.zoom) + 'cm';
-    let statusText = '自动视差 · 拖动环视';
-    if (this.gyroOn) {
-      if (this.gyroData && this.gyroData.has) {
-        const g = this.gyroData.rawGamma;
-        statusText = '陀螺仪 · ' + (Math.abs(g) < 1.5 ? '水平' : (g > 0 ? '右倾 ' : '左倾 ') + Math.abs(g).toFixed(0) + '°');
-      } else {
-        statusText = '陀螺仪已开启 · 等待数据';
+  /* 持续掉帧就降配：减少粒子和星星，再把像素比降到 1 */
+  watchPerf: function (now, rawDt) {
+    if (!(rawDt > 0.002 && rawDt < 1)) return;
+    this._perfAvg = this._perfAvg * 0.92 + rawDt * 0.08;
+    if (this._perfAvg > 0.032) {
+      if (!this._perfSlowSince) this._perfSlowSince = now;
+      else if (now - this._perfSlowSince > 2200) {
+        this._perfSlowSince = 0;
+        if (this.quality === 'high') {
+          this.quality = 'low';
+          this.stage.setQuality('low');
+          if (this.dpr > 1.01) this.applyDpr(1);
+          console.info('[perf] 帧率偏低，已降配');
+        }
       }
-    }
-    if (viewText !== this.data.viewText) this.setData({ viewText: viewText });
-    if (statusText !== this.data.statusText) this.setData({ statusText: statusText });
-  },
-
-  /* ---------- 时钟 / 提示 ---------- */
-  startClock: function () {
-    this.stopClock();
-    this.tickClock();
-    this._clockTimer = setInterval(() => this.tickClock(), 10000);
-  },
-  stopClock: function () {
-    if (this._clockTimer) { clearInterval(this._clockTimer); this._clockTimer = null; }
-  },
-  tickClock: function () {
-    const d = new Date();
-    const p = (n) => (n < 10 ? '0' + n : '' + n);
-    const clock = p(d.getHours()) + ':' + p(d.getMinutes());
-    if (clock !== this.data.clock) this.setData({ clock: clock });
-  },
-  showToast: function (text, ms) {
-    if (this._toastTimer) clearTimeout(this._toastTimer);
-    this.setData({ toast: text });
-    this._toastTimer = setTimeout(() => { this.setData({ toast: '' }); }, ms || 1800);
+    } else this._perfSlowSince = 0;
   },
 
   /* ---------- 手势 ---------- */
   onTouchStart: function (e) {
-    if (this.data.clean) { this.setData({ clean: false }); return; }
+    if (this.data.clean) { this.setData({ clean: false }); kit.haptic(this, 'toggle'); return; }
     this.touching = true;
     this.lastInteract = Date.now();
     const ts = e.touches || [];
     if (ts.length === 1) {
       const now = Date.now();
-      // 双击复位
-      if (this._lastTap && now - this._lastTap < 300 && this._tapMoved !== true) {
-        this.view.tYaw = 0; this.view.tPitch = 0; this.view.tZoom = 1;
-        this.showToast('视角已复位', 1200);
+      const x = ts[0].clientX, y = ts[0].clientY;
+      if (this._lastTap && now - this._lastTap < 300 && !this._tapMoved) {
         this._lastTap = 0;
+        this._downT = 0;
+        this.cancelPress();
+        this.resetView();
       } else {
         this._lastTap = now;
         this._tapMoved = false;
+        this._moveAcc = 0;
+        this._downX = x; this._downY = y; this._downT = now; this._downMoved = false;
+        this._vx = 0; this._lastMoveX = x; this._lastMoveT = now;
+        this.startPress(x, y);
       }
-      this._tx = ts[0].clientX; this._ty = ts[0].clientY;
-      this._moveAcc = 0;
-      this._downX = ts[0].clientX; this._downY = ts[0].clientY; this._downT = Date.now(); this._downMoved = false;
+      this._tx = x; this._ty = y;
     } else if (ts.length >= 2) {
-      this._downMoved = true;
       this._tapMoved = true;
+      this._downMoved = true;
+      this.cancelPress();
       this._pinchD = Math.hypot(ts[1].clientX - ts[0].clientX, ts[1].clientY - ts[0].clientY) || 1;
       this._zoom0 = this.view.tZoom;
     }
   },
+
   onTouchMove: function (e) {
     const ts = e.touches || [];
     this.lastInteract = Date.now();
-    if (ts.length === 1 && this._tx !== undefined && !(ts.length >= 2)) {
-      const dx = ts[0].clientX - this._tx, dy = ts[0].clientY - this._ty;
+    const v = this.view;
+    if (ts.length === 1 && this._tx !== undefined) {
+      const x = ts[0].clientX, y = ts[0].clientY;
+      const dx = x - this._tx, dy = y - this._ty;
       this._moveAcc = (this._moveAcc || 0) + Math.abs(dx) + Math.abs(dy);
-      if (this._moveAcc > 10) { this._tapMoved = true; this._downMoved = true; }
-      this.view.tYaw = Math.max(-0.62, Math.min(0.62, this.view.tYaw - dx * 0.0052));
-      this.view.tPitch = Math.max(-0.24, Math.min(0.24, this.view.tPitch + dy * 0.0036));
-      this._tx = ts[0].clientX; this._ty = ts[0].clientY;
+      if (this._moveAcc > 10) { this._tapMoved = true; this._downMoved = true; this.cancelPress(); }
+      v.tYaw = Math.max(-0.62, Math.min(0.62, v.tYaw - dx * 0.0052));
+      v.tPitch = Math.max(-0.24, Math.min(0.24, v.tPitch + dy * 0.0036));
+      // 横向速度（px/s），松手时用来判断「甩动」
+      const now = Date.now(), ms = Math.max(8, now - this._lastMoveT);
+      this._vx = this._vx * 0.5 + ((x - this._lastMoveX) / ms * 1000) * 0.5;
+      this._lastMoveX = x; this._lastMoveT = now;
+      this._tx = x; this._ty = y;
     } else if (ts.length >= 2) {
       const d = Math.hypot(ts[1].clientX - ts[0].clientX, ts[1].clientY - ts[0].clientY) || 1;
-      this.view.tZoom = Math.max(0.66, Math.min(1.9, this._zoom0 * d / this._pinchD));
+      v.tZoom = Math.max(0.66, Math.min(1.9, this._zoom0 * d / this._pinchD));
       this._tapMoved = true;
     }
   },
+
   onTouchEnd: function (e) {
     const ts = e.touches || [];
     if (ts.length === 1) {
       this._tx = ts[0].clientX; this._ty = ts[0].clientY;
-    } else if (ts.length === 0) {
-      this.touching = false;
-      this._tx = undefined; this._ty = undefined;
-      // 轻点（未拖动、够快）→ 撒星尘
-      if (!this._downMoved && this._downT && Date.now() - this._downT < 360 && this.sparks) {
-        this.sparks.burst(this._downX, this._downY);
+      return;
+    }
+    if (ts.length !== 0) return;
+    this.touching = false;
+    this._tx = undefined; this._ty = undefined;
+    this.cancelPress();
+    const now = Date.now();
+    if (!this._downMoved && this._downT && now - this._downT < 380) {
+      this.onTap(this._downX, this._downY);
+    } else if (this._tapMoved && Math.abs(this._vx) > 900 && now - this._lastMoveT < 90) {
+      // 甩动：松手后继续转一会儿
+      this.stage.spin(Math.max(-6, Math.min(6, this._vx / 420)));
+      kit.haptic(this, 'gust');
+    }
+    this._downT = 0;
+  },
+
+  resetView: function () {
+    const v = this.view;
+    v.tYaw = 0; v.tPitch = 0; v.tZoom = 1;
+    this.stage.spin(0);
+    kit.haptic(this, 'toggle');
+    kit.toast(this, '视角已复位', 1200);
+  },
+
+  /* 长按：140ms 后出现进度环，转满一圈（500ms）放飞许愿灯 */
+  startPress: function (x, y) {
+    this.cancelPress();
+    this._pressFired = false;
+    this._pressShow = setTimeout(() => {
+      if (this._tapMoved || !this.touching) return;
+      this.setData({ press: { on: true, x: x, y: y, deg: 0 } });
+      const t0 = Date.now();
+      this._pressTick = setInterval(() => {
+        const p = Math.min(1, (Date.now() - t0) / (HOLD_MS - HOLD_SHOW));
+        if (!this.touching || this._tapMoved) { this.cancelPress(); return; }
+        this.setData({ 'press.deg': Math.round(p * 360) });
+        if (p >= 1) {
+          this._pressFired = true;
+          this._downMoved = true;
+          this.cancelPress();
+          this.stage.wishLantern();
+          kit.haptic(this, 'hold');
+          kit.toast(this, '许愿灯已放飞', 1400);
+        }
+      }, 40);
+    }, HOLD_SHOW);
+  },
+
+  cancelPress: function () {
+    if (this._pressShow) { clearTimeout(this._pressShow); this._pressShow = null; }
+    if (this._pressTick) { clearInterval(this._pressTick); this._pressTick = null; }
+    if (this.data.press.on) this.setData({ 'press.on': false });
+  },
+
+  /* 轻点：按命中对象给反馈 */
+  onTap: function (x, y) {
+    const stage = this.stage, sp = this.sparks;
+    if (!stage || !sp) return;
+    const hit = stage.hitTest(x, y);
+    if (stage.isDecorMode()) {
+      if (hit.kind === 'tree') {
+        if (stage.placeDecor(hit)) { kit.haptic(this, 'place'); sp.burst(x, y, 10); }
+      } else if (hit.kind === 'decor') {
+        stage.removeDecor(hit.index);
+        kit.haptic(this, 'remove');
+        sp.burst(hit.x, hit.y, 12);
+      } else {
+        kit.toast(this, '点树枝才能挂上装饰', 1400);
       }
-      this._downT = 0;
+      return;
+    }
+    if (hit.kind === 'tree') {
+      stage.wobble();
+      kit.haptic(this, 'tap');
+    } else if (hit.kind === 'star') {
+      stage.pulseStar();
+      sp.burst(hit.x, hit.y, 36, 'star');
+      kit.haptic(this, 'star');
+    } else if (hit.kind === 'gift') {
+      stage.giftHop(hit.index);
+      sp.burst(hit.x, hit.y, 16);
+      kit.haptic(this, 'tap');
+    } else if (hit.kind === 'ground') {
+      sp.burst(x, y, 26, 'snow');
+      kit.haptic(this, 'tap');
+    } else {
+      sp.burst(x, y, 18);
+      kit.haptic(this, 'tap');
     }
   },
 
-  /* ---------- 按钮 ---------- */
-  onTheme: function () {
-    const name = this.stage.cycleTheme();
-    if (this.sparks) this.sparks.setPalette(this.stage.theme());
-    this.showToast('主题：' + StageLib.THEMES[name].label);
+  /* ---------- 主题 ---------- */
+  applyTheme: function (name, quiet) {
+    const stage = this.stage;
+    if (!stage || !StageLib.THEMES[name]) return;
+    stage.setTheme(name);
+    this.prefs.theme = name;
+    kit.savePrefs(this.prefs);
+    this.sparks.setPalette(stage.theme());
+    this.setData({ theme: themeMeta(name), themeList: themeList(name) });
+    if (!quiet) {
+      kit.haptic(this, 'toggle');
+      kit.toast(this, '主题：' + StageLib.THEMES[name].label, 1300);
+    }
+  },
+  onTheme: function () { this.applyTheme(this.stage.cycleTheme()); },
+  onThemePick: function (e) {
+    const key = e.currentTarget.dataset.key;
+    if (key && key !== this.data.theme.key) this.applyTheme(key);
+  },
+
+  /* ---------- 面板 / 开关 ---------- */
+  onMore: function () {
+    kit.haptic(this, 'tap');
+    this.setData({ sheetMount: true }, () => this.setData({ sheet: true }));
+  },
+  onSheetClose: function () {
+    if (!this.data.sheet) return;
+    this.setData({ sheet: false });
+    setTimeout(() => { if (!this.data.sheet) this.setData({ sheetMount: false }); }, 380);
+  },
+  savePref: function (key, value) {
+    this.prefs[key] = value;
+    kit.savePrefs(this.prefs);
+  },
+  onSwitchSnow: function (e) {
+    const on = !!e.detail.value;
+    this.stage.state.snowOn = on;
+    this.savePref('snow', on);
+    this.setData({ snow: on });
+    kit.haptic(this, 'toggle');
+  },
+  onSwitchHaptics: function (e) {
+    const on = !!e.detail.value;
+    this.savePref('haptics', on);
+    this.setData({ haptics: on });
+    if (on) kit.haptic(this, 'star');
+  },
+  onSwitchShake: function (e) {
+    const on = !!e.detail.value;
+    this.savePref('shake', on);
+    this.setData({ shake: on });
+    if (on) this.startShake(false); else this.stopShake(false);
+  },
+  onShakeToggle: function () {
+    const on = !this.data.shake;
+    this.savePref('shake', on);
+    this.setData({ shake: on });
+    if (on) this.startShake(false); else this.stopShake(false);
   },
   onClean: function () {
-    this.setData({ clean: !this.data.clean });
-    if (this.data.clean) setTimeout(() => { if (this.data.clean) this.showToast('轻触屏幕恢复界面', 1500); }, 50);
+    kit.haptic(this, 'toggle');
+    this.onSheetClose();
+    this.setData({ clean: true });
+    setTimeout(() => { if (this.data.clean) kit.toast(this, '轻触屏幕恢复界面', 1500); }, 380);
   },
+  onBack: function () {
+    wx.navigateBack({ fail: () => wx.reLaunch({ url: '/pages/index/index' }) });
+  },
+  noop: function () {},
+
+  /* ---------- 摇一摇 ---------- */
+  startShake: function (silent) {
+    if (this.shakeWatch) return;
+    const page = this;
+    this.shakeWatch = kit.watchShake(function () {
+      if (!page.stage) return;
+      page.stage.gust();
+      kit.haptic(page, 'shake');
+      kit.toast(page, '摇出一阵雪暴', 1300);
+    });
+    if (!this.shakeWatch) {
+      // 当前环境不支持加速度计：把开关拨回去
+      this.savePref('shake', false);
+      this.setData({ shake: false });
+      if (!silent) kit.toast(this, '当前环境不支持摇一摇', 1800);
+      return;
+    }
+    if (!silent) kit.toast(this, '摇一摇已开启', 1300);
+  },
+  stopShake: function (silent) {
+    if (!this.shakeWatch) return;
+    this.shakeWatch.stop();
+    this.shakeWatch = null;
+    if (!silent) kit.toast(this, '摇一摇已关闭', 1200);
+  },
+
+  /* ---------- 陀螺仪 ---------- */
+  onGyro: function () {
+    if (this.gyroOn) { this.stopGyro(false); return; }
+    if (!wx.startDeviceMotionListening) { kit.toast(this, '当前环境不支持陀螺仪，继续使用自动视差', 2000); return; }
+    const page = this;
+    wx.startDeviceMotionListening({
+      interval: 'game',
+      success: () => {
+        page.gyroOn = true;
+        page.gyroData = { has: false, yaw: 0, pitch: 0, baseBeta: 0, baseGamma: 0 };
+        page.gyroHandler = (res) => {
+          if (!res || res.beta === undefined || res.gamma === undefined) return;
+          const gd = page.gyroData;
+          if (!gd.has) { gd.baseBeta = res.beta; gd.baseGamma = res.gamma; gd.has = true; return; }
+          let db = res.beta - gd.baseBeta, dg = res.gamma - gd.baseGamma;
+          if (dg > 180) dg -= 360;
+          if (dg < -180) dg += 360;
+          if (db > 180) db -= 360;
+          if (db < -180) db += 360;
+          gd.yaw = Math.max(-0.62, Math.min(0.62, dg * RAD * 1.15));
+          gd.pitch = Math.max(-0.24, Math.min(0.24, db * RAD * 0.5));
+        };
+        wx.onDeviceMotionChange(page.gyroHandler);
+        page.setData({ gyroOn: true, statusText: '陀螺仪视差' });
+        kit.haptic(page, 'toggle');
+        kit.toast(page, '倾斜手机看立体层次', 1600);
+      },
+      fail: () => { kit.toast(page, '陀螺仪不可用，继续使用自动视差', 1800); }
+    });
+  },
+  stopGyro: function (silent) {
+    if (!this.gyroOn) return;
+    this.gyroOn = false;
+    try { if (wx.stopDeviceMotionListening) wx.stopDeviceMotionListening({}); } catch (e) { /* ignore */ }
+    try { if (this.gyroHandler && wx.offDeviceMotionChange) wx.offDeviceMotionChange(this.gyroHandler); } catch (e) { /* ignore */ }
+    this.gyroData = null;
+    this.setData({ gyroOn: false, statusText: '' });
+    if (!silent) kit.toast(this, '陀螺仪已关闭', 1400);
+  },
+
+  /* ---------- 自己挂装饰 ---------- */
+  onDecorStart: function () {
+    kit.haptic(this, 'toggle');
+    this.onSheetClose();
+    this.stage.setDecorMode(true, this.data.decorType);
+    this.setData({ decor: true, hint: '点树枝挂上' + StageLib.DECOR[this.data.decorType].label + ' · 点已挂的摘下' });
+    kit.toast(this, '挑一颗装饰，点树枝挂上去', 2000);
+  },
+  onDecorType: function (e) {
+    const key = e.currentTarget.dataset.key;
+    if (!StageLib.DECOR[key]) return;
+    this.stage.setDecorMode(true, key);
+    kit.haptic(this, 'toggle');
+    this.setData({ decorType: key, hint: '点树枝挂上' + StageLib.DECOR[key].label + ' · 点已挂的摘下' });
+  },
+  onDecorUndo: function () {
+    if (this.stage.undoDecor()) { kit.haptic(this, 'remove'); kit.toast(this, '已撤销上一件', 1100); }
+    else kit.toast(this, '还没有挂装饰', 1100);
+  },
+  onDecorClear: function () {
+    if (!this.stage.decorCount()) { kit.toast(this, '还没有挂装饰', 1100); return; }
+    this.stage.clearDecor();
+    kit.haptic(this, 'remove');
+    kit.toast(this, '装饰已清空', 1200);
+  },
+  saveDecor: function () {
+    if (!this.stage) return;
+    kit.storage.set('xmas.decor', this.stage.getDecor());
+  },
+  onDecorDone: function () {
+    kit.haptic(this, 'toggle');
+    this.stage.setDecorMode(false);
+    this.saveDecor();
+    this.setData({ decor: false, hint: '' });
+    kit.toast(this, '已保存这棵树的装饰', 1500);
+  },
+
+  /* ---------- 拍照：先在画布角落写上落款，导出后下一帧自动擦掉 ---------- */
   onPhoto: function () {
-    if (!this.canvas) return;
-    // 保证拍到最新一帧
+    if (!this.canvas || !this.stage || this._taking) return;
+    this._taking = true;
+    kit.haptic(this, 'tap');
     try { this.frame(); } catch (e) { /* ignore */ }
+    try {
+      kit.drawWatermark(this.ctx, this.w, this.h, this.stage.theme().accent, this.sys.safeBottom);
+    } catch (e) { /* 没有落款也要出图 */ }
     wx.canvasToTempFilePath({
       canvas: this.canvas,
       fileType: 'png',
       success: (res) => {
+        this._taking = false;
         if (res && res.tempFilePath) this.setData({ photo: res.tempFilePath });
+        else kit.toast(this, '导出失败，请重试', 1800);
       },
-      fail: (err) => { this.showToast('导出失败：' + ((err && err.errMsg) || '')); }
+      fail: (err) => {
+        this._taking = false;
+        kit.toast(this, '导出失败：' + ((err && err.errMsg) || ''), 2200);
+      }
     }, this);
   },
   onClosePhoto: function () { this.setData({ photo: '' }); },
   onSharePhoto: function () {
     const path = this.data.photo;
     if (!path) return;
+    kit.haptic(this, 'tap');
     if (wx.showShareImageMenu) {
-      wx.showShareImageMenu({
-        path: path,
-        fail: () => { this.previewPhoto(path); }
-      });
+      wx.showShareImageMenu({ path: path, fail: () => this.previewPhoto(path) });
     } else {
       this.previewPhoto(path);
     }
   },
-  previewPhoto: function (path) {
-    wx.previewImage({ urls: [path], current: path });
-  },
-  noop: function () {},
-
-  /* ---------- 陀螺仪 ---------- */
-  onGyro: function () {
-    if (this.gyroOn) { this.stopGyro(false); this.showToast('陀螺仪已关闭', 1400); return; }
-    if (!wx.startDeviceMotionListening) { this.showToast('当前环境不支持陀螺仪，继续使用自动视差'); return; }
-    wx.startDeviceMotionListening({
-      interval: 'game',
-      success: () => {
-        this.gyroOn = true;
-        this.gyroData = { has: false, yaw: 0, pitch: 0, rawGamma: 0, baseBeta: 0, baseGamma: 0 };
-        this.gyroHandler = (res) => {
-          if (!res || res.beta === undefined || res.gamma === undefined) return;
-          const gd = this.gyroData;
-          if (!gd.has) { gd.baseBeta = res.beta; gd.baseGamma = res.gamma; gd.has = true; return; }
-          let db = res.beta - gd.baseBeta, dg = res.gamma - gd.baseGamma;
-          if (dg > 180) dg -= 360; if (dg < -180) dg += 360;
-          if (db > 180) db -= 360; if (db < -180) db += 360;
-          gd.rawGamma = dg;
-          gd.yaw = Math.max(-0.62, Math.min(0.62, dg * RAD * 1.15));
-          gd.pitch = Math.max(-0.24, Math.min(0.24, db * RAD * 0.5));
-        };
-        wx.onDeviceMotionChange(this.gyroHandler);
-        this.setData({ gyroOn: true });
-        this.showToast('陀螺仪已开启 · 倾斜手机看立体层次', 1800);
-      },
-      fail: () => {
-        this.showToast('陀螺仪不可用，继续使用自动视差');
-      }
-    });
-  },
-  stopGyro: function (silent) {
-    if (!this.gyroOn) return;
-    this.gyroOn = false;
-    if (wx.stopDeviceMotionListening) {
-      try { wx.stopDeviceMotionListening({}); } catch (e) { /* ignore */ }
-    }
-    if (this.gyroHandler && wx.offDeviceMotionChange) {
-      try { wx.offDeviceMotionChange(this.gyroHandler); } catch (e) { /* ignore */ }
-    }
-    this.gyroData = null;
-    if (!silent) this.setData({ gyroOn: false });
-    else this.setData({ gyroOn: false });
-  },
+  previewPhoto: function (path) { wx.previewImage({ urls: [path], current: path }); },
 
   onShareAppMessage: function () {
     return { title: '送你一棵会发光的圣诞树', path: '/pages/index/index' };

@@ -1,11 +1,18 @@
 /* ar-app.js — 真实 AR 页
  * 摄像头实景 + AR.js 标记追踪（pattern-hiro.patt）：树“长”在桌面标记卡上
- * 未识别 / 离开标记卡时自动切为手动摆放（单指移动、双指缩放 + 旋转）
+ * 未识别 / 离开标记卡时自动切为手动摆放（单指移动、双指缩放 + 旋转、双击复位）
  * 拍照 / 录像：2D 画布合成实景帧 + 透明 3D 画布 → 预览 → 分享 / 保存
+ * 交互：点树摇晃 / 点星星 / 点礼物 / 点地面烟花 / 长按许愿灯 / 摇一摇雪暴 / 触感反馈 / 自己挂装饰
  */
 (function () {
   'use strict';
   const $ = U.$;
+  U.hydrateIcons();
+
+  const HOLD_MS = 500;
+  const root = document.documentElement;
+  const cssPx = function (name) { return parseFloat(getComputedStyle(root).getPropertyValue(name)) || 0; };
+  const decorKey = function (treeId) { return 'decor.' + treeId; };
 
   /* ---------- 本地偏好 ---------- */
   const prefs = {
@@ -18,7 +25,9 @@
     })(),
     snow: U.prefs.get('snow', true),
     mark: U.prefs.get('mark', true),
-    music: U.prefs.get('music', false)
+    music: U.prefs.get('music', false),
+    haptics: U.prefs.get('haptics', true),
+    motion: U.prefs.get('motion', false)
   };
   let watermark = !!prefs.mark;
   let musicOn = false;
@@ -33,11 +42,10 @@
     tracked: false,
     everTracked: false,
     userDragged: false,
-    lockedToastAt: 0,
-    lostAt: 0,
     torchOn: false,
     torchAvailable: false,
-    errShown: false
+    errShown: false,
+    startedAt: 0
   };
 
   let cameraStream = null;
@@ -54,6 +62,7 @@
   renderer.outputEncoding = THREE.sRGBEncoding;
   renderer.toneMapping = THREE.ACESFilmicToneMapping;
   renderer.toneMappingExposure = 1.02;
+  document.body.classList.toggle('tier-low', U.perf.tier() === 'low');
 
   // AR.js 驱动的相机（矩阵由 AR.js 写入，matrixAutoUpdate 必须关闭）
   const camera = new THREE.Camera();
@@ -63,7 +72,7 @@
   const manualCam = new THREE.PerspectiveCamera(55, 0.75, 0.05, 60);
   const MAN_FOV_TAN = Math.tan(55 * Math.PI / 360);
 
-  const world = XmasScene.create({ mode: 'ar', camera: camera, autoRotate: false, snow: !!prefs.snow, theme: prefs.theme, tree: prefs.tree, props: prefs.props || undefined });
+  const world = XmasScene.create({ mode: 'ar', camera: camera, renderer: renderer, autoRotate: false, snow: !!prefs.snow, theme: prefs.theme, tree: prefs.tree, props: prefs.props || undefined });
   world.anchor.position.set(0, 0, 0);
 
   const view = { rect: null, canvasRect: null };
@@ -73,41 +82,39 @@
   let man = Object.assign({}, MAN_DEFAULT);
 
   /* ---------- 提示 / 加载遮罩 ---------- */
-  let overlay = document.createElement('div');
-  overlay.className = 'loading';
-  document.body.appendChild(overlay);
-
+  const overlay = $('#overlay');
   function showOverlay(kind, msg) {
-    overlay.style.display = 'flex';
+    overlay.style.display = 'grid';
     overlay.classList.remove('hide');
     if (kind === 'loading') {
-      overlay.innerHTML = '<div class="ring"></div><div>' + (msg || '正在启动相机…') + '</div>';
+      overlay.innerHTML = '<div class="bauble" aria-hidden="true"><span class="loop"></span><span class="cap"></span><span class="ball"><span class="fill" style="--p:.4"></span></span></div><p role="status">' + (msg || '正在准备…') + '</p>';
       return;
     }
     if (kind === 'error') {
       overlay.innerHTML =
-        '<div class="start-card">' +
+        '<div class="start-card" role="alert">' +
           '<h2>无法开启相机</h2>' +
           '<p>' + (msg || '未知错误') + '</p>' +
-          '<button class="start-btn" id="ovRetry" type="button">重试</button>' +
-          '<div class="start-links"><a href="naked3d.html">先看裸眼 3D 版 →</a><a href="index.html">返回首页</a></div>' +
+          '<button class="btn btn-primary btn-lg" id="ovRetry" type="button">重试</button>' +
+          '<div class="start-links"><a href="naked3d.html">先看裸眼 3D 版</a><a href="index.html">返回首页</a></div>' +
         '</div>';
+      U.hydrateIcons(overlay);
       $('#ovRetry').addEventListener('click', startAR);
       return;
     }
     overlay.innerHTML =
       '<div class="start-card">' +
-        '<div class="start-kicker">REALITY · AR</div>' +
-        '<h2>把圣诞树“放”到你的桌面上</h2>' +
-        '<div class="start-steps">' +
-          '<div class="st"><em>1</em><span>允许使用后置摄像头，手机对准桌面</span></div>' +
-          '<div class="st"><em>2</em><span>打印一张<a href="marker.html" target="_blank" rel="noopener">标记卡</a>平放桌上，树会稳稳长在卡片上</span></div>' +
-          '<div class="st"><em>3</em><span>没有卡片也能直接拖动屏幕，把树摆到想放的位置</span></div>' +
-        '</div>' +
-        '<button class="start-btn" id="ovStart" type="button">开启相机 · 开始 AR</button>' +
-        '<div class="start-links"><a href="naked3d.html">先看裸眼 3D 版 →</a><a href="index.html">返回首页</a></div>' +
-        '<div class="start-note">需用 https 或 localhost 打开；首次会请求摄像头权限</div>' +
+        '<h2>把圣诞树放到你的桌面上</h2>' +
+        '<ol class="start-steps">' +
+          '<li><span class="n" aria-hidden="true">1</span><span>允许使用<b>后置摄像头</b>，手机对准桌面</span></li>' +
+          '<li><span class="n" aria-hidden="true">2</span><span>打印一张<a href="marker.html" target="_blank" rel="noopener">标记卡</a>平放桌上，树会稳稳长在卡片上</span></li>' +
+          '<li><span class="n" aria-hidden="true">3</span><span>没有卡片也能直接<b>拖动屏幕</b>，把树摆到想放的位置</span></li>' +
+        '</ol>' +
+        '<button class="btn btn-primary btn-lg" id="ovStart" type="button"><span class="ico" data-ico="camera"></span>开启相机</button>' +
+        '<div class="start-links"><a href="naked3d.html">先看裸眼 3D 版</a><a href="index.html">返回首页</a></div>' +
+        '<p class="start-note">需要 https 访问；首次会请求摄像头权限</p>' +
       '</div>';
+    U.hydrateIcons(overlay);
     $('#ovStart').addEventListener('click', startAR);
   }
   function hideOverlay() {
@@ -116,17 +123,20 @@
   }
   showOverlay('start');
   if (!window.isSecureContext) {
-    showOverlay('error', '当前页面不是安全来源（https / localhost），浏览器会禁止调用摄像头。请把整个 ar-xmas 文件夹部署到任意 https 静态托管后再打开。');
+    showOverlay('error', '当前页面不是安全来源（https / localhost），浏览器会禁止调用摄像头。请部署到 https 静态托管后再打开。');
   }
 
-  /* ---------- 模式胶囊 / 顶部状态 ---------- */
+  /* ---------- 状态胶囊 / 提示 ---------- */
   const modePill = $('#modePill'), modeText = $('#modeText'), arFrame = $('#arFrame'), centerTip = $('#centerTip'), hintEl = $('#hint');
-  let pillAt = 0, tipHidden = false;
+  let pillAt = 0;
+  const HINT_DEFAULT = hintEl ? hintEl.textContent : '';
   function hideHint() { if (hintEl) hintEl.style.opacity = '0'; }
+  function showHint(text) { if (hintEl) { hintEl.textContent = text || HINT_DEFAULT; hintEl.style.opacity = '1'; } }
+  function markInteract() { hideHint(); }
 
   function setPill(cls, text) {
-    modePill.className = 'pill live ' + (cls || '');
-    modeText.textContent = text;
+    modePill.className = 'status ' + (cls || '');
+    if (modeText.textContent !== text) modeText.textContent = text;
   }
   function updateHud(now) {
     if (now - pillAt < 150) return;
@@ -136,20 +146,74 @@
       setPill('lock', '已锁定 · 树在标记卡上');
       arFrame.classList.remove('show');
     } else if (state.engine === 'manual') {
-      setPill('', '手动摆放 · 拖动屏幕放置');
+      setPill('', '手动摆放 · 拖动屏幕移动');
       arFrame.classList.remove('show');
     } else if (state.everTracked) {
-      setPill('warn', '标记卡离开画面 · 手动摆放中');
+      setPill('warn', '标记卡离开画面 · 已切回手动');
       arFrame.classList.remove('show');
     } else {
-      setPill('warn', '寻找标记卡 · 也可先手动摆放');
+      setPill('warn', '寻找标记卡 · 也可直接拖动');
       arFrame.classList.toggle('show', !state.userDragged && runAge < 20000);
     }
-    const showTip = !state.tracked && !state.everTracked && state.engine !== 'manual' && !state.userDragged && runAge < 16000;
+    const showTip = !state.tracked && !state.everTracked && state.engine !== 'manual' && !state.userDragged && runAge < 14000;
     centerTip.classList.toggle('hide', !showTip);
-    if (state.userDragged || state.everTracked || state.engine === 'manual') hintEl.style.opacity = '0';
+    if (state.userDragged || state.everTracked || state.engine === 'manual') hideHint();
   }
-  U.startClock($('#clock'));
+
+  /* ---------- 铃声 / 触感 ---------- */
+  function chime(kind) { if (musicOn && window.JingleBox) JingleBox.chime(kind); }
+  function setMusic(on, silent) {
+    if (on) {
+      if (!window.JingleBox || !JingleBox.start()) {
+        on = false;
+        if (!silent) U.toast('当前浏览器不支持音频合成');
+      } else if (!silent) U.toast('铃声已开启 · 点一下屏幕听听');
+    } else if (window.JingleBox) {
+      JingleBox.stop();
+      if (!silent) U.toast('铃声已关闭', 1200);
+    }
+    musicOn = on;
+    prefs.music = on;
+    U.prefs.set('music', on);
+    U.setPressed($('#btnMusic'), on);
+    const ico = $('#btnMusic .ico'); if (ico) ico.innerHTML = U.icon(on ? 'volume-on' : 'volume-off');
+    const sw = $('#optMusic'); if (sw) sw.checked = on;
+  }
+  $('#btnMusic').addEventListener('click', function () { musicArmed = false; U.haptic('toggle'); setMusic(!musicOn); });
+  function maybeAutoMusic() {
+    if (musicArmed && !musicOn && window.JingleBox) { musicArmed = false; setMusic(true, true); }
+  }
+  const HAPTIC_BY_KIND = { star: 'star', gift: 'gift', prop: 'gift', tree: 'tap', ground: 'tap', decorPlace: 'place', decorRemove: 'remove' };
+  const CHIME_BY_KIND = { star: 'star', gift: 'gift', prop: 'prop', tree: 'tree', ground: 'ground', decorPlace: 'gift', decorRemove: 'prop' };
+
+  /* ---------- 摇一摇雪暴 ---------- */
+  let shakeWatch = null, lastShakeAt = 0;
+  function onShake() {
+    const now = performance.now();
+    if (now - lastShakeAt < 1500 || world.isDecorMode()) return;
+    lastShakeAt = now;
+    world.gust(1.3);
+    U.haptic('shake');
+    chime('gust');
+    U.toast('摇出一阵雪暴', 1300);
+  }
+  function startShake(silent) {
+    if (!shakeWatch) shakeWatch = U.watchShake(onShake);
+    prefs.motion = true; U.prefs.set('motion', true);
+    const btn = $('#btnMotion'); if (btn) { U.setPressed(btn, true); btn.textContent = '已开启'; }
+    if (!silent) U.toast('摇一摇已开启', 1400);
+  }
+  function stopShake(silent) {
+    if (shakeWatch) { shakeWatch.stop(); shakeWatch = null; }
+    prefs.motion = false; U.prefs.set('motion', false);
+    const btn = $('#btnMotion'); if (btn) { U.setPressed(btn, false); btn.textContent = '开启'; }
+    if (!silent) U.toast('摇一摇已关闭', 1200);
+  }
+  $('#btnMotion').addEventListener('click', function () {
+    U.haptic('toggle');
+    if (prefs.motion) { stopShake(false); return; }
+    U.requestMotionPermission().then(function (ok) { if (ok) startShake(false); else U.toast('未授权运动传感器'); });
+  });
 
   /* ---------- 启动相机 ---------- */
   async function startAR() {
@@ -159,7 +223,12 @@
       showOverlay('error', '当前浏览器不支持摄像头调用（getUserMedia）。请换用系统浏览器 / Chrome / Safari 打开。'); return;
     }
     state.phase = 'starting';
-    showOverlay('loading', '正在启动相机…');
+    showOverlay('loading', world.ready ? '正在启动相机…' : '正在布置圣诞树…');
+    if (!world.ready) {
+      await Promise.race([world.readyPromise, new Promise(function (r) { setTimeout(r, 6000); })]);
+      if (state.phase !== 'starting') return;
+      showOverlay('loading', '正在启动相机…');
+    }
     const portrait = window.innerHeight >= window.innerWidth;
     let stream;
     try {
@@ -188,6 +257,7 @@
       const cap = track && track.getCapabilities ? track.getCapabilities() : {};
       state.torchAvailable = !!cap.torch;
     } catch (e) { state.torchAvailable = false; }
+    if (!state.torchAvailable) { const b = $('#btnTorch'); if (b) b.hidden = true; }
 
     // 让 AR.js 内部的 getUserMedia 直接复用这路已授权的流（同一路流便于补光 / 更快启动）
     try {
@@ -205,7 +275,7 @@
 
   function bootTracker() {
     if (!window.THREEx || !THREEx.ArToolkitSource || !THREEx.ArToolkitContext || !THREEx.ArMarkerControls) {
-      startManualEngine('追踪组件不可用，已切为手动 AR');
+      startManualEngine('追踪组件不可用，已切为手动摆放');
       return;
     }
     try {
@@ -238,10 +308,10 @@
         v.addEventListener('loadeddata', start);
         setTimeout(start, 2600);   // 兜底
       }, function onError(err) {
-        startManualEngine('标记追踪启动失败，已切为手动 AR');
+        startManualEngine('标记追踪启动失败，已切为手动摆放');
       });
     } catch (e) {
-      startManualEngine('标记追踪不可用，已切为手动 AR');
+      startManualEngine('标记追踪不可用，已切为手动摆放');
     }
   }
 
@@ -273,11 +343,11 @@
           state.engine = 'arjs';
           enterRunning();
         } catch (e) {
-          startManualEngine('标记追踪初始化失败，已切为手动 AR');
+          startManualEngine('标记追踪初始化失败，已切为手动摆放');
         }
       });
     } catch (e) {
-      startManualEngine('标记追踪初始化失败，已切为手动 AR');
+      startManualEngine('标记追踪初始化失败，已切为手动摆放');
     }
   }
 
@@ -305,19 +375,21 @@
 
   function enterRunning() {
     state.phase = 'running';
+    guard.reset();
     state.startedAt = performance.now();
     layout();
     hideOverlay();
     world.popIn();
     updateHud(performance.now());
+    hintTimer = setTimeout(hideHint, 12000);
   }
+  let hintTimer = 0;
 
   /* ---------- 布局 ----------
    * 视频：始终 cover 铺满视口（可裁剪，无黑边）
    * 3D 画布：
-   *   - 标记追踪中：与视频使用完全相同的 cover 矩形（像素宽高比 = 视频宽高比），
-   *     这样 AR.js 按整帧计算的投影矩阵与实景精确对齐；
-   *   - 手动摆放中：画布 = 整个视口，虚拟相机按视口比例取景，构图自然。
+   *   - 标记追踪中：与视频使用完全相同的 cover 矩形（像素宽高比 = 视频宽高比），AR.js 投影矩阵与实景精确对齐；
+   *   - 手动摆放中：画布 = 整个视口，虚拟相机按视口比例取景，树与光环落在顶栏与底栏之间。
    */
   function layout() {
     const R = { vw: window.innerWidth, vh: window.innerHeight, dx: 0, dy: 0, dw: 0, dh: 0, pr: 1 };
@@ -325,7 +397,7 @@
     const s = Math.max(R.vw / vw0, R.vh / vh0);
     R.dw = vw0 * s; R.dh = vh0 * s;
     R.dx = (R.vw - R.dw) / 2; R.dy = (R.vh - R.dh) / 2;
-    R.pr = Math.min(window.devicePixelRatio || 1, 2);
+    R.pr = U.perf.maxDpr();
     view.rect = R;
 
     if (video) {
@@ -334,7 +406,6 @@
       video.style.left = R.dx + 'px'; video.style.top = R.dy + 'px';
       video.style.margin = '0'; video.style.objectFit = 'fill';
     }
-    // AR.js 内部处理画布同步尺寸（仅样式，作为其投影适配参考）
     try {
       const cc = arToolkitContext && arToolkitContext.arController && arToolkitContext.arController.canvas;
       if (cc) {
@@ -343,13 +414,17 @@
       }
     } catch (e) { /* ignore */ }
 
-    // 手动模式取景：按视口比例让整棵树 + 光环落在画面里
     const aspect = R.vw / R.vh;
-    const th = world.spec.treeH, ringW = world.spec.ringR * 2.12;
-    man.dist = Math.max((th * 1.2 + 0.16) / (2 * MAN_FOV_TAN), (ringW * 1.08) / (2 * MAN_FOV_TAN * aspect));
+    const th = world.spec.treeH;
+    const top = cssPx('--sat') + 64, bottom = cssPx('--sab') + 108;
+    const usable = Math.max(0.45, (R.vh - top - bottom) / R.vh);
+    const ringW = (world.frameRadius ? world.frameRadius() : world.spec.ringR * 1.06) * 2;
+    man.dist = Math.max((th * 1.2 + 0.16) / (2 * MAN_FOV_TAN * usable), ringW * 1.04 / (2 * MAN_FOV_TAN * aspect));
+    view.offsetY = (bottom - top) / 2;
 
     applyCanvasRect(!!state.tracked);
   }
+  world.onLayout = function () { if (state.phase === 'running') layout(); };
 
   // 根据是否处于“标记追踪中”摆放 3D 画布
   function applyCanvasRect(tracked) {
@@ -366,6 +441,7 @@
     renderer.setSize(Math.max(2, Math.round(cw)), Math.max(2, Math.round(ch)), false);
     view.canvasRect = { x: x, y: y, w: cw, h: ch };
     manualCam.aspect = cw / ch;
+    if (Math.abs(view.offsetY || 0) > 0.5 && ch === R.vh) manualCam.setViewOffset(cw, ch, 0, view.offsetY, cw, ch); else manualCam.clearViewOffset();
     manualCam.updateProjectionMatrix();
   }
 
@@ -375,7 +451,6 @@
     resizeTimer = setTimeout(function () {
       if (state.phase !== 'running') return;
       layout();
-      // 尺寸变化后给 AR.js 一拍刷新内部尺寸 / 投影
       try {
         if (arToolkitContext && arToolkitContext.arController) {
           arProj.copy(arToolkitContext.getProjectionMatrix());
@@ -387,16 +462,18 @@
   window.addEventListener('resize', onResize);
   window.addEventListener('orientationchange', function () { setTimeout(onResize, 300); });
 
-  /* ---------- 手势：手动摆放 ---------- */
+  /* ---------- 手势：手动摆放 / 轻点互动 / 长按许愿灯 / 双击复位 ---------- */
   const pointers = new Map();
   let gesture = null;
   let tap = null;
+  let lastTap = null;
   let lastPointerAt = 0;
+  let lastGustAt = 0;
+  let pressTimer = 0, pressRingTimer = 0, pressRAF = 0;
+  const ring = $('#pressRing');
 
   function worldPerPx() {
-    const R = view.rect;
-    if (!R) return 0.01;
-    return (2 * MAN_FOV_TAN * man.dist) / R.dh;
+    return (2 * MAN_FOV_TAN * man.dist) / window.innerHeight;
   }
   function startGesture() {
     const ps = Array.from(pointers.values());
@@ -415,41 +492,72 @@
       gesture = null;
     }
   }
-  /* ---------- 互动：按当前画布矩形换算出射线，命中树 / 星星 / 礼物 / 好物 / 地面 ---------- */
+  /* 互动：按当前画布矩形换算出射线，命中 装饰 / 星星 / 礼物 / 好物 / 树 / 地面 */
   function tapAt(cx, cy) {
     const cam = state.tracked ? camera : manualCam;
     const C = view.canvasRect || { x: 0, y: 0, w: window.innerWidth, h: window.innerHeight };
     const nx = ((cx - C.x) / C.w) * 2 - 1;
     const ny = -((cy - C.y) / C.h) * 2 + 1;
     const hit = world.tap(nx, ny, cam);
-    if (musicOn && window.JingleBox) JingleBox.chime(hit.kind);
+    U.haptic(HAPTIC_BY_KIND[hit.kind] || 'tap');
+    chime(CHIME_BY_KIND[hit.kind] || 'default');
+    if (world.isDecorMode() && hit.kind !== 'decorPlace' && hit.kind !== 'decorRemove' && hit.kind !== 'tree') {
+      U.toast('点树枝才能挂上装饰', 1400);
+    }
     return hit;
   }
-  let pressTimer = 0, lastGustAt = 0;
-  function cancelPress() { if (pressTimer) { clearTimeout(pressTimer); pressTimer = 0; } }
+  function ringShow(x, y) {
+    if (!ring) return;
+    ring.style.transform = 'translate(' + x + 'px,' + y + 'px)';
+    ring.classList.add('show'); ring.classList.remove('done');
+    const t0 = performance.now();
+    cancelAnimationFrame(pressRAF);
+    (function step() {
+      const p = Math.min(1, (performance.now() - t0) / HOLD_MS);
+      ring.style.setProperty('--a', p.toFixed(3));
+      if (p < 1) pressRAF = requestAnimationFrame(step);
+    })();
+  }
+  function ringHide(done) {
+    cancelAnimationFrame(pressRAF);
+    if (!ring) return;
+    if (done) { ring.classList.add('done'); setTimeout(function () { ring.classList.remove('show', 'done'); }, 300); }
+    else ring.classList.remove('show', 'done');
+  }
+  function cancelPress() {
+    if (pressTimer) { clearTimeout(pressTimer); pressTimer = 0; }
+    if (pressRingTimer) { clearTimeout(pressRingTimer); pressRingTimer = 0; }
+    ringHide(false);
+  }
   function startPress(t) {
     cancelPress();
+    pressRingTimer = setTimeout(function () { pressRingTimer = 0; if (tap === t && !t.moved) ringShow(t.x, t.y); }, 140);
     pressTimer = setTimeout(function () {
       pressTimer = 0;
       if (!tap || tap !== t || t.moved || t.used) return;
       t.used = true;
       world.wishLantern();
-      if (musicOn && window.JingleBox) JingleBox.chime('wish');
-      U.toast('许愿灯已放飞 · Merry Christmas', 1800);
-    }, 520);
+      U.haptic('hold');
+      chime('wish');
+      ringHide(true);
+      U.toast('许愿灯已放飞', 1600);
+    }, HOLD_MS);
   }
   function tryGust(speed) {
     const now = performance.now();
     if (speed < 0.7 || now - lastGustAt < 2100) return;
     lastGustAt = now;
-    world.gust();
-    if (musicOn && window.JingleBox) JingleBox.chime('gust');
-    U.toast('雪花被甩起来啦', 1100);
+    world.gust(1);
+    U.haptic('gust');
+    chime('gust');
+    U.toast('雪花被甩起来了', 1100);
   }
 
   function onDown(e) {
     if (state.phase !== 'running') return;
+    if (document.body.classList.contains('clean')) { document.body.classList.remove('clean'); U.toast('界面已恢复', 1200); return; }
     lastPointerAt = performance.now();
+    markInteract();
     maybeAutoMusic();
     pointers.set(e.pointerId, { x: e.clientX, y: e.clientY, tm: performance.now() });
     try { arStage.setPointerCapture(e.pointerId); } catch (err) { /* ignore */ }
@@ -472,7 +580,7 @@
     const dtm = Math.max(8, nowM - p.tm);
     const spd = Math.hypot(e.clientX - p.x, e.clientY - p.y) / dtm;
     p.tm = nowM;
-    if (tap && tap.id === e.pointerId && Math.hypot(e.clientX - tap.x, e.clientY - tap.y) > 9) { tap.moved = true; cancelPress(); }
+    if (tap && tap.id === e.pointerId && Math.hypot(e.clientX - tap.x, e.clientY - tap.y) > 10) { tap.moved = true; cancelPress(); }
     if (pointers.size === 1 && pointers.has(e.pointerId)) tryGust(spd);
     p.x = e.clientX; p.y = e.clientY;
     if (state.tracked || !gesture) return;
@@ -496,14 +604,22 @@
   function onUp(e) {
     if (!pointers.has(e.pointerId)) return;
     const t = tap;
-    const wasTap = !!(t && t.id === e.pointerId && !t.moved && !t.used && e.type === 'pointerup'
-      && performance.now() - t.t < 380 && pointers.size === 1);
-    if (t && t.id === e.pointerId) { cancelPress(); tap = null; }
     pointers.delete(e.pointerId);
-    if (wasTap) tapAt(e.clientX, e.clientY);
+    const isTap = !!(t && t.id === e.pointerId && !t.moved && !t.used && e.type === 'pointerup'
+      && performance.now() - t.t < 380 && pointers.size === 0);
+    if (t && t.id === e.pointerId) { cancelPress(); tap = null; }
+    if (isTap) {
+      const now = performance.now();
+      const isDouble = lastTap && now - lastTap.t < 320 && Math.hypot(t.x - lastTap.x, t.y - lastTap.y) < 32;
+      lastTap = { x: t.x, y: t.y, t: now };
+      const onObject = lastHit && now - lastHitAt < 340 && lastHit.kind !== 'sky' && lastHit.kind !== 'ground';
+      if (isDouble && !onObject && !world.isDecorMode()) resetPlacement();
+      else lastHit = tapAt(t.x, t.y), lastHitAt = now;
+    }
     if (state.tracked) { gesture = null; return; }
     startGesture();
   }
+  let lastHit = null, lastHitAt = 0;
   arStage.addEventListener('pointerdown', onDown);
   arStage.addEventListener('pointermove', onMove);
   arStage.addEventListener('pointerup', onUp);
@@ -518,23 +634,24 @@
   function resetPlacement() {
     man = Object.assign({}, MAN_DEFAULT);
     world.popIn();
-    U.toast('已复位');
+    lastTap = null;
+    U.haptic('toggle');
+    U.toast('已复位', 1200);
   }
-  $('#btnReset').addEventListener('click', resetPlacement);
+  $('#btnReset').addEventListener('click', function () { if (state.phase === 'running') resetPlacement(); });
 
   /* ---------- 每帧更新 ---------- */
   const _m4 = new THREE.Matrix4(), _q = new THREE.Quaternion();
   const camProxy = { quaternion: _q };
   let lastT = performance.now();
-  let fps = 60;
+  const guard = U.fpsGuard(function () { downgrade(); }, { limit: 34 });
 
   function tick(now) {
     requestAnimationFrame(tick);
     const rawDt = (now - lastT) / 1000;
     const dt = Math.min(0.05, rawDt);
     lastT = now;
-    if (rawDt > 0.002 && rawDt < 1) fps = fps * 0.85 + (1 / rawDt) * 0.15;
-    if (state.phase !== 'running') return;
+    if (state.phase !== 'running' || document.hidden) return;
     try {
       renderFrame(dt, now);
     } catch (e) {
@@ -545,6 +662,13 @@
       }
     }
     updateHud(now);
+    guard.frame(rawDt, now);
+  }
+  function downgrade() {
+    if (!U.perf.downgrade()) return;
+    world.setQuality(U.perf.cfg());
+    document.body.classList.toggle('tier-low', U.perf.tier() === 'low');
+    applyCanvasRect(!!state.tracked);
   }
 
   function renderFrame(dt, now) {
@@ -563,6 +687,7 @@
         pointers.clear(); gesture = null;
         if (now - lastTrackedToastAt > 2500) {
           lastTrackedToastAt = now;
+          U.haptic('star');
           U.toast('识别成功 · 圣诞树已长在标记卡上');
         }
       }
@@ -583,7 +708,6 @@
     } else {
       if (state.tracked) {
         state.tracked = false;
-        state.lostAt = now;
         applyCanvasRect(false);
         if (state.everTracked) U.toast('标记卡离开画面 · 已切回手动摆放', 2000);
       }
@@ -593,10 +717,8 @@
       // 空闲时缓慢自转，便于观赏
       const idle = now - lastPointerAt > 2600 && !(rec && rec.active);
       world.setAutoRotate(idle);
-      manualCam.aspect = view.rect ? view.rect.dw / view.rect.dh : 0.75;
-      manualCam.updateProjectionMatrix();
-      manualCam.position.set(0, 0.95, man.dist);
-      manualCam.lookAt(0, 0.56, 0);
+      manualCam.position.set(0, 0.62, man.dist);
+      manualCam.lookAt(0, world.spec.treeH * 0.5, 0);
       manualCam.updateMatrixWorld(true);
       camProxy.quaternion.copy(manualCam.quaternion);
       world.update(dt, t, camProxy);
@@ -611,7 +733,6 @@
   function composite(ctx, outW, outH) {
     const R = view.rect;
     if (!R) return;
-    // ① 实景：cover 矩形中与视口重合的部分
     const vsx = Math.max(0, -R.dx), vsy = Math.max(0, -R.dy), vsw = R.vw, vsh = R.vh;
     let drewVideo = false;
     try {
@@ -622,23 +743,23 @@
       }
     } catch (e) { drewVideo = false; }
     if (!drewVideo) { ctx.fillStyle = '#000'; ctx.fillRect(0, 0, outW, outH); }
-    // ② 3D 画布：按当前画布矩形裁出视口对应区域
     const c = renderer.domElement, C = view.canvasRect;
     if (!C || !c.width) return;
     const cr = c.width / C.w;
     const csx = Math.max(0, -C.x * cr), csy = Math.max(0, -C.y * cr);
     ctx.drawImage(c, csx, csy, R.vw * cr, R.vh * cr, 0, 0, outW, outH);
-    // ③ 成品水印（拍照与录像共用）
     if (watermark) U.drawWatermark(ctx, outW, outH, { color: XmasScene.hexCss(XmasScene.THEMES[world.themeName].accent) });
   }
 
   /* ---------- 拍照 ---------- */
+  const pad = n => (n < 10 ? '0' + n : '' + n);
   function stamp() {
-    const d = new Date(), p = n => (n < 10 ? '0' : '') + n;
-    return d.getFullYear() + p(d.getMonth() + 1) + p(d.getDate()) + '-' + p(d.getHours()) + p(d.getMinutes()) + p(d.getSeconds());
+    const d = new Date();
+    return d.getFullYear() + pad(d.getMonth() + 1) + pad(d.getDate()) + '-' + pad(d.getHours()) + pad(d.getMinutes()) + pad(d.getSeconds());
   }
   function takePhoto() {
     if (state.phase !== 'running' || !view.rect) { U.toast('相机还没准备好'); return; }
+    U.haptic('tap');
     renderFrame(0.016, performance.now());        // 先渲染最新一帧到画布缓冲
     const R = view.rect;
     let scale = 2;
@@ -646,8 +767,7 @@
     const W = Math.max(2, Math.round(R.vw * scale)), H = Math.max(2, Math.round(R.vh * scale));
     const c = document.createElement('canvas');
     c.width = W; c.height = H;
-    const ctx = c.getContext('2d');
-    composite(ctx, W, H);
+    composite(c.getContext('2d'), W, H);
     U.canvasToBlob(c, 'image/png').then(function (blob) {
       if (!blob) { U.toast('导出失败，请重试'); return; }
       U.showResult(blob, { kind: 'photo', name: 'ar-xmas-' + stamp() + '.png' });
@@ -669,6 +789,7 @@
   function resetRecUi() {
     btnRec.classList.remove('rec-on');
     recLabel.textContent = '录像';
+    $('#btnPhoto').classList.remove('recording');
   }
   function getRecorder() {
     if (rec) return rec;
@@ -694,13 +815,15 @@
       try { arToolkitContext.update(video); } catch (e) { /* ignore */ }
     }
     const r = getRecorder();
-    r.mime = U.pickVideoMime(fps < 12);          // 低帧率时自动改用 WebM，避免录出空文件
+    r.mime = U.pickVideoMime(guard.fps() < 12);          // 低帧率时自动改用 WebM，避免录出空文件
     if (!r.mime) { U.toast('当前浏览器不支持录像（缺少编码器）'); return; }
     ensureRecCanvas();
     renderFrame(0.016, performance.now());
     if (r.start()) {
       btnRec.classList.add('rec-on');
+      $('#btnPhoto').classList.add('recording');
       recLabel.textContent = '停止 00:00';
+      U.haptic('tap');
       U.toast('开始录像，最长 15 秒', 1600);
     }
   });
@@ -708,52 +831,57 @@
   /* ---------- 补光 ---------- */
   const btnTorch = $('#btnTorch');
   btnTorch.addEventListener('click', function () {
-    if (!state.torchAvailable) { U.toast('当前设备/浏览器不支持手电筒补光'); return; }
+    U.haptic('toggle');
+    if (!state.torchAvailable) { U.toast('当前设备不支持手电筒补光'); return; }
     try {
       const track = cameraStream && cameraStream.getVideoTracks()[0];
       if (!track) return;
       const next = !state.torchOn;
       Promise.resolve(track.applyConstraints({ advanced: [{ torch: next }] })).then(function () {
         state.torchOn = next;
-        btnTorch.classList.toggle('on', next);
+        U.setPressed(btnTorch, next);
         U.toast(next ? '补光灯已开' : '补光灯已关', 1400);
       }).catch(function () { U.toast('手电筒切换失败（设备可能不支持）'); });
     } catch (e) { U.toast('手电筒切换失败'); }
   });
 
-  /* ---------- 圣诞铃声 ---------- */
-  function setMusic(on, silent) {
-    if (on) {
-      if (!window.JingleBox || !JingleBox.start()) {
-        on = false;
-        if (!silent) U.toast('当前浏览器不支持音频合成');
-      } else if (!silent) {
-        U.toast('圣诞铃声已开启 · 轻点屏幕听星尘铃音');
-      }
-    } else if (window.JingleBox) {
-      JingleBox.stop();
-      if (!silent) U.toast('铃声已关闭', 1200);
+  /* ---------- 面板（设置 · 标记卡） ---------- */
+  const sheet = $('#markerSheet'), scrim = $('#scrim'), btnMarker = $('#btnMarker');
+  function setSheet(open) {
+    if (open) {
+      U.openPanel(sheet);
+      scrim.hidden = false;
+      btnMarker.setAttribute('aria-expanded', 'true');
+      hideHint();
+    } else {
+      U.closePanel(sheet);
+      scrim.hidden = true;
+      btnMarker.setAttribute('aria-expanded', 'false');
     }
-    musicOn = on;
-    prefs.music = on;
-    U.prefs.set('music', on);
-    const btn = $('#btnMusic'); if (btn) btn.classList.toggle('on', on);
-    const sw = $('#optMusic'); if (sw) sw.checked = on;
   }
-  $('#btnMusic').addEventListener('click', function () { musicArmed = false; setMusic(!musicOn); });
-  function maybeAutoMusic() {
-    if (musicArmed && !musicOn && window.JingleBox) { musicArmed = false; setMusic(true, true); }
-  }
+  btnMarker.addEventListener('click', function () { U.haptic('toggle'); setSheet(!sheet.open); });
+  $('#markerSheetClose').addEventListener('click', function () { U.haptic('toggle'); setSheet(false); });
+  scrim.addEventListener('click', function () { setSheet(false); });
+  sheet.addEventListener('cancel', function () { setSheet(false); });
 
-  /* ---------- 设置 · 标记卡面板 ---------- */
-  const markerSheet = $('#markerSheet'), themeList = $('#themeList');
+  function makeChip(text, pressed, color) {
+    const b = document.createElement('button');
+    b.type = 'button'; b.className = 'chip';
+    U.setPressed(b, !!pressed);
+    if (color) { const s = document.createElement('span'); s.className = 'swatch'; s.style.setProperty('--c', color); s.setAttribute('aria-hidden', 'true'); b.appendChild(s); }
+    const c = document.createElement('span'); c.className = 'ico'; c.innerHTML = U.icon('check'); b.appendChild(c);
+    b.appendChild(document.createTextNode(text));
+    return b;
+  }
+  const themeList = $('#themeList'), treeList = $('#treeList'), propList = $('#propList');
   function syncThemeChips() {
-    U.$$('button', themeList).forEach(function (b) { b.classList.toggle('on', b.dataset.theme === world.themeName); });
+    U.$$('button', themeList).forEach(function (b) { U.setPressed(b, b.dataset.theme === world.themeName); });
   }
   XmasScene.THEME_KEYS.forEach(function (k) {
-    const b = document.createElement('button');
-    b.type = 'button'; b.dataset.theme = k; b.textContent = XmasScene.THEMES[k].label;
+    const b = makeChip(XmasScene.THEMES[k].label, false, XmasScene.hexCss(XmasScene.THEMES[k].accent));
+    b.dataset.theme = k;
     b.addEventListener('click', function () {
+      U.haptic('toggle');
       world.setTheme(k);
       prefs.theme = k; U.prefs.set('theme', k);
       syncThemeChips();
@@ -761,34 +889,37 @@
     });
     themeList.appendChild(b);
   });
-  syncThemeChips();
-
-  /* ---------- 造型 & 场景好物（chips 多选，本地记住） ---------- */
-  const treeList = $('#treeList'), propList = $('#propList');
   function syncTreeChips(active) {
     const cur = active || world.treeId;
-    U.$$('button', treeList).forEach(function (b) { b.classList.toggle('on', b.dataset.tree === cur); });
+    U.$$('button', treeList).forEach(function (b) { U.setPressed(b, b.dataset.tree === cur); });
   }
   function syncPropChips() {
     const cur = world.getProps();
-    U.$$('button', propList).forEach(function (b) { b.classList.toggle('on', cur.indexOf(b.dataset.prop) >= 0); });
+    U.$$('button', propList).forEach(function (b) { U.setPressed(b, cur.indexOf(b.dataset.prop) >= 0); });
   }
+  function saveDecor() { U.prefs.set(decorKey(world.treeId), world.getDecor()); }
   XmasScene.TREE_KEYS.forEach(function (k) {
-    const b = document.createElement('button');
-    b.type = 'button'; b.dataset.tree = k; b.textContent = XmasScene.TREES[k].label;
+    const b = makeChip(XmasScene.TREES[k].label, false);
+    b.dataset.tree = k;
     b.addEventListener('click', function () {
       if (world.treeId === k) return;
+      U.haptic('toggle');
+      saveDecor();
       syncTreeChips(k);
-      world.setTree(k).then(function () { syncTreeChips(); syncPropChips(); });
+      world.setTree(k).then(function () {
+        syncTreeChips(); syncPropChips(); syncThemeChips();
+        world.setDecor(U.prefs.get(decorKey(k), []));
+        if (state.phase === 'running') layout();
+      });
       prefs.tree = k; U.prefs.set('tree', k);
     });
     treeList.appendChild(b);
   });
-  syncTreeChips();
   XmasScene.PROP_KEYS.forEach(function (k) {
-    const b = document.createElement('button');
-    b.type = 'button'; b.dataset.prop = k; b.textContent = XmasScene.PROPS[k].label;
+    const b = makeChip(XmasScene.PROPS[k].label, false);
+    b.className = 'chip multi'; b.dataset.prop = k;
     b.addEventListener('click', function () {
+      U.haptic('toggle');
       const cur = world.getProps();
       const i = cur.indexOf(k);
       if (i >= 0) cur.splice(i, 1); else cur.push(k);
@@ -799,33 +930,81 @@
     });
     propList.appendChild(b);
   });
-  syncPropChips();
 
-  $('#optSnow').checked = !!prefs.snow;
-  $('#optMark').checked = !!prefs.mark;
-  $('#optMusic').checked = !!prefs.music;
-  $('#optSnow').addEventListener('change', function (e) {
-    world.setSnow(e.target.checked);
-    prefs.snow = e.target.checked; U.prefs.set('snow', e.target.checked);
+  /* ---------- 自己挂装饰 ---------- */
+  const dock = $('#dock'), tray = $('#tray');
+  let decorType = 'ballRed';
+  function syncTray() {
+    U.$$('.tray-btn[data-decor]', tray).forEach(function (b) { U.setPressed(b, b.dataset.decor === decorType); });
+  }
+  function setDecorMode(on) {
+    world.setDecorMode(on, decorType);
+    dock.hidden = on; tray.hidden = !on;
+    document.body.classList.toggle('decor', on);
+    if (on) {
+      setSheet(false);
+      showHint('点树枝挂上装饰 · 点已挂的摘下');
+      U.toast('挑一颗装饰，点树枝挂上去', 2200);
+    } else {
+      saveDecor();
+      showHint('');
+      setTimeout(hideHint, 4000);
+    }
+  }
+  U.$$('.tray-btn[data-decor]', tray).forEach(function (b) {
+    b.addEventListener('click', function () {
+      decorType = b.dataset.decor;
+      world.setDecorMode(true, decorType);
+      syncTray();
+      U.haptic('toggle');
+      showHint('点树枝挂上' + XmasScene.DECOR[decorType].label + ' · 点已挂的摘下');
+    });
   });
-  $('#optMark').addEventListener('change', function (e) {
-    watermark = e.target.checked;
-    prefs.mark = e.target.checked; U.prefs.set('mark', e.target.checked);
-    U.toast(watermark ? '成品将带 Merry Christmas 水印' : '成品水印已关闭', 1400);
+  $('#decorUndo').addEventListener('click', function () { if (world.undoDecor()) { U.haptic('remove'); chime('prop'); } });
+  $('#decorClear').addEventListener('click', function () {
+    if (!world.decorCount()) { U.toast('还没有挂装饰'); return; }
+    world.clearDecor(); U.haptic('remove'); U.toast('装饰已清空', 1200);
   });
-  $('#optMusic').addEventListener('change', function (e) {
-    musicArmed = false;
-    setMusic(e.target.checked, false);
+  $('#decorDone').addEventListener('click', function () { U.haptic('toggle'); setDecorMode(false); U.toast('已保存这棵树的装饰', 1500); });
+  $('#btnDecor').addEventListener('click', function () { U.haptic('toggle'); setDecorMode(true); });
+
+  /* ---------- 开关 ---------- */
+  function bindSwitch(id, initial, onChange) {
+    const el = $(id);
+    if (!el) return;
+    el.checked = !!initial;
+    el.addEventListener('change', function (e) { U.haptic('toggle'); onChange(e.target.checked); });
+  }
+  bindSwitch('#optSnow', !!prefs.snow, function (on) {
+    world.setSnow(on);
+    prefs.snow = on; U.prefs.set('snow', on);
   });
-  $('#btnMarker').addEventListener('click', function () { markerSheet.hidden = !markerSheet.hidden; hideHint(); });
-  $('#markerSheetClose').addEventListener('click', function () { markerSheet.hidden = true; });
+  bindSwitch('#optMark', !!prefs.mark, function (on) {
+    watermark = on;
+    prefs.mark = on; U.prefs.set('mark', on);
+    U.toast(on ? '成品将带 Merry Christmas 水印' : '成品水印已关闭', 1400);
+  });
+  bindSwitch('#optMusic', !!prefs.music, function (on) { musicArmed = false; setMusic(on, false); });
+  if (U.hapticsSupported) {
+    bindSwitch('#optHaptics', prefs.haptics, function (on) { prefs.haptics = on; U.prefs.set('haptics', on); });
+  } else {
+    const row = $('#rowHaptics');
+    if (row) row.hidden = true;
+  }
 
   /* ---------- 启动 ---------- */
-  world.readyPromise.then(function () { syncTreeChips(); syncPropChips(); /* 模型加载完成，等用户点开始 */ });
+  world.readyPromise.then(function () {
+    syncTreeChips(); syncPropChips(); syncThemeChips(); syncTray();
+    world.setDecor(U.prefs.get(decorKey(world.treeId), []));
+    if (state.phase === 'running') layout();
+  });
+  syncTreeChips(); syncPropChips(); syncThemeChips(); syncTray();
+  if (prefs.motion && !U.motionPermissionNeeded) startShake(true);
+  const optMusic = $('#optMusic'); if (optMusic) optMusic.checked = !!prefs.music;
   window.__ar = {
     state: state, world: world, camera: camera, manualCam: manualCam, renderer: renderer,
     start: startAR, takePhoto: takePhoto, reset: resetPlacement, man: function () { return man; },
-    prefs: prefs, setMusic: setMusic, tapAt: tapAt
+    prefs: prefs, setMusic: setMusic, tapAt: tapAt, setDecorMode: setDecorMode
   };
   requestAnimationFrame(function (now) { lastT = now; tick(now); });
 })();

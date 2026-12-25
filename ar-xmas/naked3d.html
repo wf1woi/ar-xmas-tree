@@ -3,80 +3,114 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover">
-<meta name="theme-color" content="#05030c">
-<title>AR 圣诞树 · 裸眼 3D 舞台</title>
+<meta name="theme-color" content="#0b0d14">
+<title>裸眼 3D · AR 圣诞树</title>
 <link rel="icon" href="data:,">
+<link rel="preload" href="assets/lib/three.min.js" as="script">
+<link rel="preload" href="assets/models/fir-real.glb" as="fetch" crossorigin>
 <link rel="stylesheet" href="css/app.css">
 </head>
-<body class="page-stage">
-  <div id="stage" class="stage"></div>
+<body class="page-stage on-scene">
+  <div id="stage" class="stage" role="img" aria-label="雪地上的圣诞树 3D 场景"></div>
 
-  <!-- 顶部 HUD -->
-  <div class="hud-top">
-    <div class="pill live" id="gyroPill"><i class="dot"></i><span id="gyroText">自动视差 · 拖动环视</span></div>
-    <div class="pill ghost" id="zoomPill">90° 正视 · 40cm</div>
-    <div class="pill clock" id="clock">--:--</div>
+  <header class="topbar">
+    <a class="icon-btn" href="index.html" aria-label="返回首页"><span class="ico" data-ico="arrow-left"></span></a>
+    <span class="topbar-title">裸眼 3D</span>
+    <span class="spacer"></span>
+    <button class="icon-btn" id="btnMusic" type="button" aria-label="铃声" aria-pressed="false"><span class="ico" data-ico="volume-off"></span></button>
+  </header>
+
+  <p class="hint" id="hint">点树、星星、礼物都有反应 · <kbd>长按</kbd>放许愿灯 · <kbd>摇一摇</kbd>下雪</p>
+  <div class="press-ring" id="pressRing" aria-hidden="true"></div>
+
+  <nav class="dock" id="dock" aria-label="操作">
+    <button class="dock-btn" id="btnTheme" type="button" aria-label="切换主题"><span class="swatch" id="themeSwatch"></span><span>主题</span></button>
+    <button class="dock-btn" id="btnStyle" type="button" aria-label="造型与装饰"><span class="ico" data-ico="tree"></span><span>造型</span></button>
+    <button class="shutter" id="btnPhoto" type="button" aria-label="拍照"><span class="ico" data-ico="camera"></span></button>
+    <button class="dock-btn" id="btnRec" type="button" aria-label="录像"><span class="rec-dot" aria-hidden="true"></span><span id="recLabel">录像</span></button>
+    <button class="dock-btn" id="btnMore" type="button" aria-label="更多设置" aria-expanded="false"><span class="ico" data-ico="more"></span><span>更多</span></button>
+  </nav>
+
+  <div class="tray" id="tray" role="toolbar" aria-label="装饰" hidden>
+    <div class="tray-row">
+      <button class="tray-btn" type="button" data-decor="ballRed" aria-pressed="true"><span class="orn orn-red" aria-hidden="true"></span><span>红球</span></button>
+      <button class="tray-btn" type="button" data-decor="ballGold" aria-pressed="false"><span class="orn orn-gold" aria-hidden="true"></span><span>金球</span></button>
+      <button class="tray-btn" type="button" data-decor="ballIce" aria-pressed="false"><span class="orn orn-ice" aria-hidden="true"></span><span>冰蓝球</span></button>
+      <button class="tray-btn" type="button" data-decor="star" aria-pressed="false"><span class="ico" data-ico="star"></span><span>星星</span></button>
+      <button class="tray-btn" type="button" data-decor="bell" aria-pressed="false"><span class="ico" data-ico="bell"></span><span>铃铛</span></button>
+      <button class="tray-btn" type="button" data-decor="cane" aria-pressed="false"><span class="ico" data-ico="cane"></span><span>糖杖</span></button>
+    </div>
+    <div class="tray-row tray-tools">
+      <button class="btn btn-quiet" id="decorUndo" type="button"><span class="ico" data-ico="undo"></span>撤销</button>
+      <button class="btn btn-quiet" id="decorClear" type="button"><span class="ico" data-ico="trash"></span>清空</button>
+      <button class="btn btn-primary" id="decorDone" type="button">完成</button>
+    </div>
   </div>
 
-  <!-- 音乐浮钮 / 造型浮钮 -->
-  <button class="fab fab-2" id="btnTree" type="button" aria-label="换圣诞树造型" title="换圣诞树造型"><span class="fab-txt">造型</span></button>
-  <button class="fab" id="btnMusic" type="button" aria-label="圣诞铃声" title="圣诞铃声"><span>♪</span></button>
-
-  <!-- 底部操作 -->
-  <div class="dock" id="dock">
-    <button class="dock-btn" id="btnTheme" type="button"><span class="ico">◈</span><span>换主题</span></button>
-    <button class="dock-btn" id="btnClean" type="button"><span class="ico">✦</span><span>清净</span></button>
-    <button class="dock-btn primary" id="btnPhoto" type="button"><span class="ico">◎</span><span>拍照</span></button>
-    <button class="dock-btn" id="btnRec" type="button"><span class="ico rec"></span><span id="recLabel">录像</span></button>
-    <button class="dock-btn" id="btnMore" type="button"><span class="ico">⋯</span><span>更多</span></button>
-  </div>
-
-  <!-- 更多面板 -->
-  <div class="sheet" id="sheet" hidden>
+  <button class="scrim" id="scrim" type="button" aria-label="关闭设置" tabindex="-1" hidden></button>
+  <dialog class="sheet" id="sheet" aria-labelledby="sheetTitle">
+    <div class="sheet-grab" aria-hidden="true"></div>
     <div class="sheet-head">
-      <div class="sheet-title">设置</div>
-      <button class="sheet-close" id="sheetClose" type="button">完成</button>
+      <h2 class="sheet-title" id="sheetTitle">设置</h2>
+      <button class="icon-btn" id="sheetClose" type="button" aria-label="关闭"><span class="ico" data-ico="close"></span></button>
     </div>
-    <div class="sheet-row">
-      <div class="sheet-label">自动旋转</div>
-      <label class="switch"><input type="checkbox" id="optRotate" checked><i></i></label>
+    <div class="sheet-body">
+      <section class="sec">
+        <h3 class="sec-label"><b>主题</b>四种夜色</h3>
+        <div class="chips" id="themeList" role="group" aria-label="主题"></div>
+      </section>
+      <section class="sec" id="secTree">
+        <h3 class="sec-label"><b>圣诞树造型</b>点一下立刻换</h3>
+        <div class="chips" id="treeList" role="group" aria-label="圣诞树造型"></div>
+      </section>
+      <section class="sec">
+        <h3 class="sec-label"><b>场景好物</b>可多选，摆在树周围</h3>
+        <div class="chips" id="propList" role="group" aria-label="场景好物"></div>
+      </section>
+      <section class="sec">
+        <div class="row">
+          <div class="row-text"><div class="row-label">自己挂装饰</div><div class="row-sub">挑一颗彩球，点树枝挂上去</div></div>
+          <button class="btn" id="btnDecor" type="button"><span class="ico" data-ico="ball"></span>开始</button>
+        </div>
+      </section>
+      <section class="sec">
+        <label class="row"><span class="row-text"><span class="row-label">自动旋转</span></span><input class="switch-input" type="checkbox" id="optRotate"><span class="track" aria-hidden="true"></span></label>
+        <label class="row"><span class="row-text"><span class="row-label">飘雪</span></span><input class="switch-input" type="checkbox" id="optSnow"><span class="track" aria-hidden="true"></span></label>
+        <label class="row"><span class="row-text"><span class="row-label">照片水印</span><span class="row-sub">成品角落加 Merry Christmas</span></span><input class="switch-input" type="checkbox" id="optMark"><span class="track" aria-hidden="true"></span></label>
+        <label class="row"><span class="row-text"><span class="row-label">铃声</span><span class="row-sub">Jingle Bells 与互动音效</span></span><input class="switch-input" type="checkbox" id="optMusic"><span class="track" aria-hidden="true"></span></label>
+        <label class="row" id="rowHaptics"><span class="row-text"><span class="row-label">震动反馈</span><span class="row-sub">点按、长按时有轻微震动</span></span><input class="switch-input" type="checkbox" id="optHaptics"><span class="track" aria-hidden="true"></span></label>
+        <div class="row">
+          <div class="row-text"><div class="row-label">体感</div><div class="row-sub">倾斜手机看层次，摇一摇下雪</div></div>
+          <button class="btn" id="btnMotion" type="button" aria-pressed="false">开启</button>
+        </div>
+        <div class="row">
+          <div class="row-text"><div class="row-label">沉浸模式</div><div class="row-sub">隐藏所有按钮，轻触屏幕恢复</div></div>
+          <button class="btn" id="btnClean" type="button">进入</button>
+        </div>
+      </section>
     </div>
-    <div class="sheet-row">
-      <div class="sheet-label">飘雪 <small>柔光雪粒 + 六角雪花</small></div>
-      <label class="switch"><input type="checkbox" id="optSnow" checked><i></i></label>
+    <div class="sheet-foot">
+      <a class="text-link" href="ar.html">试试真实 AR<span class="ico" data-ico="chevron-right"></span></a>
+      <a class="text-link" href="index.html">返回首页</a>
     </div>
-    <div class="sheet-row">
-      <div class="sheet-label">照片水印 <small>成品角落加 Merry Christmas</small></div>
-      <label class="switch"><input type="checkbox" id="optMark" checked><i></i></label>
-    </div>
-    <div class="sheet-row">
-      <div class="sheet-label">圣诞铃声 <small>纯合成 Jingle Bells + 互动音效（点树 / 拆礼物 / 放烟花）</small></div>
-      <label class="switch"><input type="checkbox" id="optMusic"><i></i></label>
-    </div>
-    <div class="sheet-row">
-      <div class="sheet-label">陀螺仪视差 <small>倾斜手机看立体层次，需授权</small></div>
-      <button class="btn-mini" id="btnGyro" type="button">开启</button>
-    </div>
-    <div class="sheet-row">
-      <div class="sheet-label" style="white-space:nowrap">当前主题</div>
-      <div class="theme-list" id="themeList"></div>
-    </div>
-    <div class="sheet-row sheet-block">
-      <div class="sheet-label">圣诞树造型 <small>写实冷杉 / 雪松银装 / 奶油雪松 / 原版低模，点一下立刻换</small></div>
-      <div class="chip-list" id="treeList"></div>
-    </div>
-    <div class="sheet-row sheet-block">
-      <div class="sheet-label">场景好物 <small>可多选，摆到树周围；点它们会蹦一下</small></div>
-      <div class="chip-list" id="propList"></div>
-    </div>
-    <a class="sheet-link" href="index.html">返回首页 / 体验真实 AR →</a>
-  </div>
+  </dialog>
 
-  <div class="hint" id="hint">拖动环视 · 点树 / 星星 / 礼物互动 · 长按许愿灯 · 甩动起雪</div>
-  <div class="toast" id="toast"></div>
+  <div class="toast" id="toast" role="status" aria-live="polite"></div>
+
+  <div class="loading" id="loading" role="status">
+    <div class="bauble" aria-hidden="true"><span class="loop"></span><span class="cap"></span><span class="ball"><span class="fill"></span></span></div>
+    <progress id="loadBar" max="1" aria-label="正在布置圣诞树"></progress>
+    <p>正在布置圣诞树 <span data-pct></span></p>
+  </div>
 
   <script src="assets/lib/three.min.js"></script>
   <script src="assets/lib/GLTFLoader.js"></script>
+  <script src="assets/lib/post/CopyShader.js"></script>
+  <script src="assets/lib/post/LuminosityHighPassShader.js"></script>
+  <script src="assets/lib/post/EffectComposer.js"></script>
+  <script src="assets/lib/post/RenderPass.js"></script>
+  <script src="assets/lib/post/ShaderPass.js"></script>
+  <script src="assets/lib/post/UnrealBloomPass.js"></script>
   <script src="js/util.js"></script>
   <script src="js/jingle.js"></script>
   <script src="js/xmas-scene.js"></script>

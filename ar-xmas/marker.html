@@ -3,13 +3,15 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="theme-color" content="#f4f2ec">
 <title>AR 标记卡 · 打印</title>
 <link rel="icon" href="data:,">
 <link rel="stylesheet" href="css/app.css">
 </head>
 <body class="page-marker">
   <div class="marker-wrap">
-    <h1 class="no-print">AR 标记卡（Hiro）</h1>
+    <a class="icon-btn no-print" href="index.html" aria-label="返回首页"><span class="ico" data-ico="arrow-left"></span></a>
+    <h1 class="no-print">AR 标记卡</h1>
     <p class="no-print">打印下面这张卡片，平放在桌面，再打开「真实 AR」页面对准它：圣诞树会稳稳地立在卡片上，移动手机也不会飘。</p>
 
     <div class="marker-card" id="card">
@@ -17,18 +19,19 @@
     </div>
 
     <ul class="marker-tips no-print">
-      <li>用普通 A4 纸打印即可，卡片边长约 <b>10–11cm</b>（打印设置里选「实际大小 / 100%」）。</li>
-      <li>尽量平铺在桌面上，避免反光、折弯；周围留一点白边。</li>
+      <li>用普通 A4 纸打印，卡片边长约 <b>10–11cm</b>（打印设置选「实际大小 / 100%」）。</li>
+      <li>尽量平铺在桌面上，避免反光、折弯，周围留一点白边。</li>
       <li>手机离卡片约 30–60cm，让整张卡片完整出现在画面里，2 秒内即可识别。</li>
-      <li>不要用屏幕显示这张图给另一台手机识别——屏幕反光和刷新率会影响识别率，纸卡效果最好。</li>
+      <li>不要用屏幕显示这张图给另一台手机识别，纸卡效果最好。</li>
     </ul>
 
     <div class="marker-actions no-print">
-      <button class="solid" onclick="window.print()">打印这张卡片</button>
-      <a href="assets/data/pattern-hiro.png" download="xmas-marker.png">下载标记图</a>
-      <a href="ar.html">去真实 AR →</a>
-      <a href="index.html">返回首页</a>
+      <button class="btn btn-primary" type="button" onclick="window.print()"><span class="ico" data-ico="printer"></span>打印这张卡片</button>
+      <a class="btn" href="assets/data/pattern-hiro.png" download="xmas-marker.png"><span class="ico" data-ico="download"></span>下载标记图</a>
+      <a class="btn" href="ar.html">去真实 AR<span class="ico" data-ico="chevron-right"></span></a>
     </div>
   </div>
+  <script src="js/util.js"></script>
+  <script>U.hydrateIcons();</script>
 </body>
 </html>

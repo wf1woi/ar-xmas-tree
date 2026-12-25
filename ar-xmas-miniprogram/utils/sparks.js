@@ -1,27 +1,30 @@
-/* utils/sparks.js — 轻点撒星尘（Canvas 2D 粒子特效，叠在 3D 舞台/AR 画布之上）
- * 用法：const sp = Sparks.create(); sp.setPalette(theme); sp.burst(x, y); 每帧 sp.update(dt); sp.draw(ctx);
+/* utils/sparks.js — 轻点撒星尘 / 点星爆开 / 雪花飞溅（Canvas 2D 粒子特效，叠在 3D 舞台 / AR 画布之上）
+ * 用法：const sp = Sparks.create(); sp.setPalette(theme); sp.burst(x, y, n, kind); 每帧 sp.update(dt); sp.draw(ctx);
  */
 'use strict';
 
 function create() {
   const parts = [];
-  let colors = ['#fff3cf', '#ffd58a', '#9fe3ff', '#ff9ad5'];
+  let colors = ['#fff3cf', '#ffd58a', '#ffffff'];
   const api = {
     setPalette: function (th) {
       if (!th) return;
       colors = [th.star || '#fff3cf', th.accent || '#ffd58a', '#ffffff'];
     },
-    burst: function (x, y, n) {
+    /* kind: 'tap' 通用一把星尘；'star' 点中星星，更大更散；'snow' 点地面，冷色向上溅 */
+    burst: function (x, y, n, kind) {
       n = n || 22;
+      kind = kind || 'tap';
+      const big = kind === 'star' ? 1.5 : (kind === 'snow' ? 1.1 : 1);
       for (let i = 0; i < n; i++) {
-        const a = Math.random() * Math.PI * 2, sp = 50 + Math.random() * 170;
+        const a = Math.random() * Math.PI * 2, sp = (50 + Math.random() * 170) * big;
         parts.push({
-          x: x, y: y, vx: Math.cos(a) * sp, vy: Math.sin(a) * sp - 55,
-          life: 0.55 + Math.random() * 0.55, max: 1.1, r: 1.6 + Math.random() * 2.8,
-          c: colors[(Math.random() * colors.length) | 0]
+          x: x, y: y, vx: Math.cos(a) * sp, vy: Math.sin(a) * sp - (kind === 'snow' ? 130 : 55) * big,
+          life: 0.55 + Math.random() * 0.55, max: 1.1, r: (1.6 + Math.random() * 2.8) * big,
+          c: kind === 'snow' ? '#eef7ff' : colors[(Math.random() * colors.length) | 0]
         });
       }
-      if (parts.length > 220) parts.splice(0, parts.length - 220);
+      if (parts.length > 260) parts.splice(0, parts.length - 260);
     },
     update: function (dt) {
       if (!parts.length) return;

@@ -1,43 +1,45 @@
 <view class="home">
-  <view class="glow glow-a"></view>
-  <view class="glow glow-b"></view>
+  <view class="site-head" style="padding-top:{{sb}}px">
+    <view class="brand"><view class="brand-mark"></view>AR 圣诞树</view>
+    <view class="site-kicker">Merry Christmas</view>
+  </view>
 
-  <view class="inner" style="padding-top:{{sb + 26}}px">
-    <view class="kicker">CHRISTMAS · AR EXPERIENCE</view>
-    <view class="h1">把一棵会发光的圣诞树，</view>
-    <view class="h1 gold">放到你面前</view>
-    <view class="sub">同一个低模圣诞树场景，两种玩法。都支持拍照合成、保存与分享。</view>
-
-    <view class="card warm" hover-class="card-hover" bindtap="goNaked">
-      <view class="card-ico">◈</view>
-      <view class="card-title">裸眼 3D</view>
-      <view class="card-desc">深空星幕 + 环形光带 + 彩灯圣诞树，雪人、礼物、糖杖、雪花与旋绕星尘一应俱全，不用摄像头。倾斜手机（陀螺仪视差）或拖动屏幕，立体层次立刻「出屏」；轻点屏幕撒一把星尘，四种主题（含玫瑰星云）随便换。</view>
-      <view class="tags">
-        <text class="tag">陀螺仪视差</text>
-        <text class="tag">四种主题</text>
-        <text class="tag">轻点撒星尘</text>
-        <text class="tag">拍照分享</text>
-      </view>
-      <view class="go">进入裸眼 3D →</view>
+  <view class="hero">
+    <view class="hero-copy">
+      <view class="eyebrow">Merry Christmas</view>
+      <view class="h1">把一棵会发光的<text class="br"></text>圣诞树，放到你面前</view>
+      <view class="lede">不用下载 App，打开就能看、能装、能拍。</view>
     </view>
-
-    <view class="card cool" hover-class="card-hover" bindtap="goAR">
-      <view class="card-ico">◎</view>
-      <view class="card-title">真实 AR</view>
-      <view class="card-desc">后置摄像头看真实桌面，圣诞树就站在桌上。单指拖动摆放、双指缩放旋转，点「拍照」把实景和树合成一张照片分享给朋友。</view>
-      <view class="tags">
-        <text class="tag">后置相机</text>
-        <text class="tag">桌面摆放</text>
-        <text class="tag">实景合影</text>
-        <text class="tag">轻点撒星尘</text>
-      </view>
-      <view class="go">进入真实 AR →</view>
+    <view class="hero-scene">
+      <canvas type="2d" id="scene" class="scene"></canvas>
     </view>
-
-    <view class="foot">
-      <view class="foot-line">裸眼 3D：单指拖动 / 双指缩放 / 轻点撒星尘 / 双击复位；「清净」隐藏界面，轻触恢复。</view>
-      <view class="foot-line">真实 AR：把手机对着桌面，拖动把树摆到合适位置，轻点屏幕撒星尘；拍完照长按图片或点「分享图片」发微信。</view>
-      <view class="foot-line dim">模型为程序化简模树（纯 Canvas 绘制，无需联网下载素材）。H5 版含 AR.js 标记卡追踪与 3D 录像，见同目录 ar-xmas 网页版。</view>
+    <view class="hero-actions">
+      <view class="entry" hover-class="entry-hover" bindtap="goNaked">
+        <view class="ico ic-tree"></view>
+        <view class="entry-text">
+          <view class="entry-title">裸眼 3D</view>
+          <view class="entry-sub">不用摄像头，随手看、自己挂装饰、拍照</view>
+        </view>
+        <view class="ico ic-chevron-right chev"></view>
+      </view>
+      <view class="entry" hover-class="entry-hover" bindtap="goAR">
+        <view class="ico ic-scan"></view>
+        <view class="entry-text">
+          <view class="entry-title">真实 AR</view>
+          <view class="entry-sub">把树放到你的桌面上，和实景合影</view>
+        </view>
+        <view class="ico ic-chevron-right chev"></view>
+      </view>
     </view>
   </view>
+
+  <view class="how">
+    <view class="h2">怎么玩</view>
+    <view class="how-item"><view class="ico ic-hand"></view><view><view class="how-title">点一点</view>点树会摇、点星星会爆开、点礼物会蹦，点地面溅起雪花</view></view>
+    <view class="how-item"><view class="ico ic-hold"></view><view><view class="how-title">长按</view>按住半秒，放飞三盏许愿灯</view></view>
+    <view class="how-item"><view class="ico ic-phone"></view><view><view class="how-title">摇一摇</view>甩动手机，卷起一场雪暴</view></view>
+    <view class="how-item"><view class="ico ic-ball"></view><view><view class="how-title">自己挂装饰</view>挑一颗彩球、星星或铃铛，点树枝挂上去</view></view>
+  </view>
+
+  <view class="credits">圣诞树与全部特效由代码实时绘制（Canvas 2D），无需下载素材；界面图标为 lucide 线条风格。H5 网页版另含 AR.js 标记卡追踪与 3D 录像。</view>
 </view>

@@ -2,43 +2,124 @@
   <canvas type="2d" id="stage" class="stage" disable-scroll="true"
     bindtouchstart="onTouchStart" bindtouchmove="onTouchMove" bindtouchend="onTouchEnd" bindtouchcancel="onTouchEnd"></canvas>
 
-  <!-- 顶部 HUD -->
-  <view class="hud" style="top:{{sb + 10}}px" wx:if="{{!clean}}">
-    <view class="pill live"><view class="dot"></view><text>{{statusText}}</text></view>
-    <view class="pill ghost">{{viewText}}</view>
-    <view class="pill clock">{{clock}}</view>
+  <!-- 首帧画出来之前先显示「正在布置圣诞树」 -->
+  <view class="loading {{ready ? 'hide' : ''}}" wx:if="{{loading}}">
+    <view class="bauble"><view class="fill"></view></view>
+    <view class="txt">正在布置圣诞树…</view>
   </view>
 
-  <view class="hint" style="bottom:{{safeBottom + 118}}px" wx:if="{{!clean}}">单指拖动环视 · 双指缩放 · 轻点撒星尘 · 双击复位</view>
+  <!-- 顶栏 -->
+  <view class="topbar" style="padding-top:{{sb}}px" wx:if="{{!clean}}">
+    <view class="icon-btn" hover-class="icon-btn-hover" bindtap="onBack" aria-label="返回首页"><view class="ico ic-arrow-left"></view></view>
+    <view class="title">裸眼 3D</view>
+    <view class="spacer"></view>
+    <view class="status" wx:if="{{statusText}}"><view class="dot"></view><text>{{statusText}}</text></view>
+  </view>
+
+  <view class="hint" style="bottom:{{safeBottom + (decor ? 214 : 140)}}px" wx:if="{{!clean}}">{{hint}}</view>
+
+  <!-- 长按进度环 -->
+  <view class="press-ring" wx:if="{{press.on}}" style="left:{{press.x}}px; top:{{press.y}}px; background: conic-gradient(#e9b65b {{press.deg}}deg, rgba(238,240,245,.18) 0deg)"></view>
 
   <!-- 底部操作栏 -->
-  <view class="dock" style="bottom:{{safeBottom + 18}}px" wx:if="{{!clean}}">
-    <view class="dbtn" hover-class="dbtn-hover" bindtap="onTheme">
-      <text class="ico">◈</text><text class="lbl">换主题</text>
+  <view class="dock" style="bottom:{{safeBottom + 12}}px" wx:if="{{!clean && !decor}}">
+    <view class="dock-btn" hover-class="dock-btn-hover" bindtap="onTheme" aria-label="换主题">
+      <view class="dot-wrap"><view class="theme-dot" style="background:{{theme.dot}}; color:{{theme.dot}}"></view></view><text>主题</text>
     </view>
-    <view class="dbtn" hover-class="dbtn-hover" bindtap="onClean">
-      <text class="ico">✦</text><text class="lbl">清净</text>
+    <view class="dock-btn" hover-class="dock-btn-hover" bindtap="onDecorStart" aria-label="自己挂装饰">
+      <view class="ico ic-tree"></view><text>挂装饰</text>
     </view>
-    <view class="dbtn primary" hover-class="dbtn-hover" bindtap="onPhoto">
-      <text class="ico">◎</text><text class="lbl">拍照</text>
+    <view class="shutter" hover-class="shutter-hover" bindtap="onPhoto" aria-label="拍照"><view class="ico ic-camera-ink"></view></view>
+    <view class="dock-btn" hover-class="dock-btn-hover" bindtap="onShakeToggle" aria-label="摇一摇">
+      <view class="ico ic-phone"></view><text>{{shakeOn ? '摇一摇开' : '摇一摇'}}</text>
     </view>
-    <view class="dbtn" hover-class="dbtn-hover" bindtap="onGyro">
-      <text class="ico">↻</text><text class="lbl">{{gyroOn ? '陀螺仪开' : '陀螺仪'}}</text>
+    <view class="dock-btn" hover-class="dock-btn-hover" bindtap="onMore" aria-label="更多设置">
+      <view class="ico ic-sliders"></view><text>更多</text>
     </view>
   </view>
 
-  <view class="clean-tip" wx:if="{{clean}}" bindtap="onClean">轻触屏幕恢复界面</view>
+  <!-- 自己挂装饰：底栏换成装饰托盘 -->
+  <view class="tray" style="bottom:{{safeBottom + 12}}px" wx:if="{{!clean && decor}}">
+    <view class="tray-row">
+      <view class="tray-btn {{decorType === item.key ? 'on' : ''}}" wx:for="{{decorTypes}}" wx:key="key" hover-class="tray-btn-hover"
+        data-key="{{item.key}}" bindtap="onDecorType" aria-label="{{item.label}}">
+        <view class="{{item.cls}}"></view><text>{{item.label}}</text>
+      </view>
+    </view>
+    <view class="tray-row tray-tools">
+      <view class="btn btn-quiet" hover-class="btn-quiet-hover" bindtap="onDecorUndo"><view class="ico ic-undo"></view>撤销</view>
+      <view class="btn btn-quiet" hover-class="btn-quiet-hover" bindtap="onDecorClear"><view class="ico ic-trash"></view>清空</view>
+      <view class="btn btn-primary" hover-class="btn-primary-hover" bindtap="onDecorDone"><view class="ico ic-check-ink"></view>完成</view>
+    </view>
+  </view>
 
-  <view class="toast" wx:if="{{toast}}">{{toast}}</view>
+  <!-- 更多设置 -->
+  <view class="mask {{sheet ? 'show' : ''}}" bindtap="onSheetClose"></view>
+  <view class="sheet {{sheet ? 'show' : ''}}" wx:if="{{sheetMount}}">
+    <view class="sheet-grab"></view>
+    <view class="sheet-head">
+      <view class="h">设置</view>
+      <view class="icon-btn" hover-class="icon-btn-hover" bindtap="onSheetClose" aria-label="关闭"><view class="ico ic-close"></view></view>
+    </view>
+    <scroll-view scroll-y class="sheet-body" style="max-height:66vh">
+      <view class="sec first">
+        <view class="sec-label"><b>主题</b>四种夜色</view>
+        <view class="chips">
+          <view class="chip {{item.on ? 'on' : ''}}" wx:for="{{themeList}}" wx:key="key" hover-class="chip-hover" data-key="{{item.key}}" bindtap="onThemePick">
+            <view class="theme-dot" style="background:{{item.dot}}; color:{{item.dot}}"></view><text>{{item.label}}</text>
+          </view>
+        </view>
+      </view>
+
+      <view class="sec">
+        <view class="row">
+          <view class="row-label">飘雪<text class="row-sub">慢慢落下的雪</text></view>
+          <switch checked="{{snow}}" color="#e9b65b" bindchange="onSwitchSnow"/>
+        </view>
+        <view class="row">
+          <view class="row-label">震动反馈<text class="row-sub">点按、长按、摇一摇时轻微震动</text></view>
+          <switch checked="{{haptics}}" color="#e9b65b" bindchange="onSwitchHaptics"/>
+        </view>
+        <view class="row">
+          <view class="row-label">摇一摇<text class="row-sub">甩动手机，卷起一场雪暴</text></view>
+          <switch checked="{{shake}}" color="#e9b65b" bindchange="onSwitchShake"/>
+        </view>
+        <view class="row">
+          <view class="row-label">陀螺仪视差<text class="row-sub">倾斜手机看立体层次</text></view>
+          <view class="row-action {{gyroOn ? 'on' : ''}}" hover-class="dock-btn-hover" bindtap="onGyro">{{gyroOn ? '已开启' : '开启'}}</view>
+        </view>
+      </view>
+
+      <view class="sec">
+        <view class="row">
+          <view class="row-label">自己挂装饰<text class="row-sub">挑一颗彩球，点树枝挂上去</text></view>
+          <view class="row-action" hover-class="dock-btn-hover" bindtap="onDecorStart"><view class="ico ic-ball"></view>开始</view>
+        </view>
+      </view>
+
+      <view class="sec how">
+        <view class="how-item"><view class="ico ic-hand"></view><view><b>点一点</b>点树会摇、点星星会爆开、点礼物会蹦，点地面溅起雪花</view></view>
+        <view class="how-item"><view class="ico ic-hold"></view><view><b>长按</b>按住半秒，放飞三盏许愿灯</view></view>
+        <view class="how-item"><view class="ico ic-phone"></view><view><b>甩一甩</b>横向甩动画面，树会跟着转起来</view></view>
+      </view>
+
+      <view class="sheet-links">
+        <view class="text-link" hover-class="dock-btn-hover" bindtap="onClean"><view class="ico ic-close"></view>清净界面</view>
+        <view class="text-link" hover-class="dock-btn-hover" bindtap="onBack"><view class="ico ic-arrow-left"></view>返回首页</view>
+      </view>
+    </scroll-view>
+  </view>
+
+  <view class="toast" style="top:{{sb + 132}}px" wx:if="{{toast}}">{{toast}}</view>
 
   <!-- 成品弹窗 -->
-  <view class="mask" wx:if="{{photo}}" bindtap="onClosePhoto">
-    <view class="photo-card" catchtap="noop">
-      <image class="photo-img" src="{{photo}}" mode="widthFix" show-menu-by-longpress="true"></image>
-      <view class="photo-tip">长按图片可保存 / 转发给朋友</view>
-      <view class="photo-actions">
-        <view class="pbtn ghost" hover-class="dbtn-hover" bindtap="onClosePhoto">继续玩</view>
-        <view class="pbtn solid" hover-class="dbtn-hover" bindtap="onSharePhoto">分享图片</view>
+  <view class="result-mask" wx:if="{{photo}}" bindtap="onClosePhoto">
+    <view class="result" catchtap="noop">
+      <image class="result-img" src="{{photo}}" mode="widthFix" show-menu-by-longpress="true"></image>
+      <view class="result-tip">分享给朋友，或长按图片保存到相册</view>
+      <view class="result-actions">
+        <view class="btn" hover-class="btn-hover" bindtap="onClosePhoto">继续玩</view>
+        <view class="btn btn-primary" hover-class="btn-primary-hover" bindtap="onSharePhoto"><view class="ico ic-share-ink"></view>分享 / 保存</view>
       </view>
     </view>
   </view>
