@@ -3,14 +3,20 @@ const StageLib = require('../../utils/stage.js');
 const kit = require('../../utils/kit.js');
 
 Page({
-  data: { sb: 24 },
+  data: { sb: 24, capsulePad: 0 },
 
   onLoad: function () {
     const sys = kit.sysInfo();
     this.sys = sys;
     this.prefs = kit.loadPrefs();
     this.prefs.haptics = this.prefs.haptics !== false;
-    this.setData({ sb: sys.sb });
+    // 标题栏右边那行「Merry Christmas」要让开微信的胶囊按钮，不然会被盖住
+    let pad = 0;
+    try {
+      const cap = wx.getMenuButtonBoundingClientRect ? wx.getMenuButtonBoundingClientRect() : null;
+      if (cap && cap.width && cap.left > 0) pad = Math.max(0, (sys.windowW || cap.right) - cap.left + 12);
+    } catch (e) { pad = 0; }
+    this.setData({ sb: sys.sb, capsulePad: pad });
   },
 
   onReady: function () {

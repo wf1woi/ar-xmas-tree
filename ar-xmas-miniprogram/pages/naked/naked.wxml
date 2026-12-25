@@ -77,6 +77,10 @@
           <switch checked="{{snow}}" color="#e9b65b" bindchange="onSwitchSnow"/>
         </view>
         <view class="row">
+          <view class="row-label">铃声<text class="row-sub">Jingle Bells 与互动音效</text></view>
+          <switch checked="{{music}}" color="#e9b65b" bindchange="onSwitchMusic"/>
+        </view>
+        <view class="row">
           <view class="row-label">震动反馈<text class="row-sub">点按、长按、摇一摇时轻微震动</text></view>
           <switch checked="{{haptics}}" color="#e9b65b" bindchange="onSwitchHaptics"/>
         </view>

@@ -1,5 +1,5 @@
 <view class="home">
-  <view class="site-head" style="padding-top:{{sb}}px">
+  <view class="site-head" style="padding-top:{{sb}}px; padding-right:{{capsulePad}}px">
     <view class="brand"><view class="brand-mark"></view>AR 圣诞树</view>
     <view class="site-kicker">Merry Christmas</view>
   </view>

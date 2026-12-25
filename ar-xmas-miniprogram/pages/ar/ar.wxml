@@ -44,12 +44,12 @@
 
   <!-- 自己挂装饰：底栏换成装饰托盘 -->
   <view class="tray" style="bottom:{{safeBottom + 12}}px" wx:if="{{!clean && decor}}">
-    <view class="tray-row">
+    <scroll-view class="tray-row tray-decor" scroll-x enhanced="{{true}}" show-scrollbar="{{false}}">
       <view class="tray-btn {{decorType === item.key ? 'on' : ''}}" wx:for="{{decorTypes}}" wx:key="key" hover-class="tray-btn-hover"
         data-key="{{item.key}}" bindtap="onDecorType" aria-label="{{item.label}}">
         <view class="{{item.cls}}"></view><text>{{item.label}}</text>
       </view>
-    </view>
+    </scroll-view>
     <view class="tray-row tray-tools">
       <view class="btn btn-quiet" hover-class="btn-quiet-hover" bindtap="onDecorUndo"><view class="ico ic-undo"></view>撤销</view>
       <view class="btn btn-quiet" hover-class="btn-quiet-hover" bindtap="onDecorClear"><view class="ico ic-trash"></view>清空</view>
@@ -79,6 +79,10 @@
         <view class="row">
           <view class="row-label">飘雪<text class="row-sub">树周围飘着细细的雪</text></view>
           <switch checked="{{snow}}" color="#e9b65b" bindchange="onSwitchSnow"/>
+        </view>
+        <view class="row">
+          <view class="row-label">铃声<text class="row-sub">Jingle Bells 与互动音效</text></view>
+          <switch checked="{{music}}" color="#e9b65b" bindchange="onSwitchMusic"/>
         </view>
         <view class="row">
           <view class="row-label">震动反馈<text class="row-sub">点按、长按、摇一摇时轻微震动</text></view>

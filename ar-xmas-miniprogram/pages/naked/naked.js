@@ -3,6 +3,7 @@
 const StageLib = require('../../utils/stage.js');
 const Sparks = require('../../utils/sparks.js');
 const kit = require('../../utils/kit.js');
+const sound = require('../../utils/sound.js');
 
 const RAD = Math.PI / 180;
 const HINT_DEFAULT = '点树、星星、礼物都有反应 · 长按放许愿灯 · 摇一摇下雪';
@@ -61,6 +62,7 @@ Page({
     snow: true,
     haptics: true,
     shake: false,
+    music: false,
     gyroOn: false,
     photo: '',
     press: { on: false, x: 0, y: 0, deg: 0 }
@@ -72,13 +74,15 @@ Page({
     this.sys = sys;
     this.prefs = kit.loadPrefs();
     this.prefs.haptics = this.prefs.haptics !== false;
+    this.sound = sound;          // 调试 / 自动化测试时能看到播放状态（sound.debug()）
     // 场景小景：没存过就用默认那几样
     this.props = Array.isArray(this.prefs.props) ? normProps(this.prefs.props) : StageLib.DEFAULT_PROPS.slice();
     const themeName = StageLib.THEMES[this.prefs.theme] ? this.prefs.theme : 'classic';
     this.setData({
       sb: sys.sb, safeBottom: sys.safeBottom,
       theme: themeMeta(themeName), themeList: themeList(themeName), propList: propChips(this.props),
-      snow: this.prefs.snow !== false, haptics: this.prefs.haptics, shake: !!this.prefs.shake
+      snow: this.prefs.snow !== false, haptics: this.prefs.haptics, shake: !!this.prefs.shake,
+      music: !!this.prefs.music
     });
     this._toastTimer = null;
   },
@@ -94,10 +98,13 @@ Page({
       this.loop();
     }
     if (this.stage && this.data.shake) this.startShake(true);
+    // 上次开着铃声：回到这个页面就续播
+    if (this.data.music) sound.start();
   },
 
   onHide: function () {
     this.running = false;
+    sound.stop();
     this.stopShake(true);
     this.stopGyro(true);
     this.saveDecor();
@@ -105,6 +112,7 @@ Page({
 
   onUnload: function () {
     this.running = false;
+    sound.destroy();
     this.stopShake(true);
     this.stopGyro(true);
     this.cancelPress();
@@ -244,13 +252,18 @@ Page({
     if (ts.length === 1) {
       const now = Date.now();
       const x = ts[0].clientX, y = ts[0].clientY;
-      if (this._lastTap && now - this._lastTap < 300 && !this._tapMoved) {
+      // 只有「双击空白处」才复位：连点地面 / 树枝 / 星星是在连着互动、连着挂装饰，不复位
+      const onBlank = this._lastTapBlank && Math.hypot(x - this._lastTapX, y - this._lastTapY) < 32;
+      if (this._lastTap && now - this._lastTap < 300 && !this._tapMoved && onBlank) {
         this._lastTap = 0;
+        this._lastTapBlank = false;
         this._downT = 0;
         this.cancelPress();
         this.resetView();
       } else {
         this._lastTap = now;
+        this._lastTapBlank = false;
+        this._lastTapX = x; this._lastTapY = y;
         this._tapMoved = false;
         this._moveAcc = 0;
         this._downX = x; this._downY = y; this._downT = now; this._downMoved = false;
@@ -306,10 +319,13 @@ Page({
     const now = Date.now();
     if (!this._downMoved && this._downT && now - this._downT < 380) {
       this.onTap(this._downX, this._downY);
+      // 这一下点在空白处、且不在挂装饰，下一下才算「双击空白」
+      this._lastTapBlank = this._lastHit === 'sky' && !this.stage.isDecorMode();
     } else if (this._tapMoved && Math.abs(this._vx) > 900 && now - this._lastMoveT < 90) {
       // 甩动：松手后继续转一会儿
       this.stage.spin(Math.max(-6, Math.min(6, this._vx / 420)));
       kit.haptic(this, 'gust');
+      sound.chime('gust');
     }
     this._downT = 0;
   },
@@ -342,6 +358,7 @@ Page({
           this.cancelPress();
           this.stage.wishLantern();
           kit.haptic(this, 'hold');
+          sound.chime('wish');
           kit.toast(this, '许愿灯已放飞', 1400);
         }
       }, 40);
@@ -359,12 +376,14 @@ Page({
     const stage = this.stage, sp = this.sparks;
     if (!stage || !sp) return;
     const hit = stage.hitTest(x, y);
+    this._lastHit = hit.kind;
     if (stage.isDecorMode()) {
       if (hit.kind === 'tree') {
-        if (stage.placeDecor(hit)) { kit.haptic(this, 'place'); sp.burst(x, y, 10); }
+        if (stage.placeDecor(hit)) { kit.haptic(this, 'place'); sound.chime('gift'); sp.burst(x, y, 10); }
       } else if (hit.kind === 'decor') {
         stage.removeDecor(hit.index);
         kit.haptic(this, 'remove');
+        sound.chime('prop');
         sp.burst(hit.x, hit.y, 12);
       } else {
         kit.toast(this, '点树枝才能挂上装饰', 1400);
@@ -374,20 +393,25 @@ Page({
     if (hit.kind === 'tree') {
       stage.wobble();
       kit.haptic(this, 'tap');
+      sound.chime('tree');
     } else if (hit.kind === 'star') {
       stage.pulseStar();
       sp.burst(hit.x, hit.y, 36, 'star');
       kit.haptic(this, 'star');
+      sound.chime('star');
     } else if (hit.kind === 'gift') {
       stage.giftHop(hit.index);
       sp.burst(hit.x, hit.y, 16);
       kit.haptic(this, 'tap');
+      sound.chime('gift');
     } else if (hit.kind === 'ground') {
       sp.burst(x, y, 26, 'snow');
       kit.haptic(this, 'tap');
+      sound.chime('ground');
     } else {
       sp.burst(x, y, 18);
       kit.haptic(this, 'tap');
+      sound.chime('tap');
     }
   },
 
@@ -431,6 +455,16 @@ Page({
     this.savePref('snow', on);
     this.setData({ snow: on });
     kit.haptic(this, 'toggle');
+  },
+  onSwitchMusic: function (e) {
+    this.setMusic(!!e.detail.value);
+  },
+  setMusic: function (on) {
+    this.savePref('music', on);
+    this.setData({ music: on });
+    if (!on) { sound.stop(); kit.toast(this, '铃声已关闭', 1200); return; }
+    sound.start();
+    kit.toast(this, sound.ok ? '铃声已开启 · Jingle Bells 与互动音效' : '当前环境不支持播放音频', 1600);
   },
   onSwitchHaptics: function (e) {
     const on = !!e.detail.value;
@@ -481,6 +515,7 @@ Page({
       if (!page.stage) return;
       page.stage.gust();
       kit.haptic(page, 'shake');
+      sound.chime('gust');
       kit.toast(page, '摇出一阵雪暴', 1300);
     });
     if (!this.shakeWatch) {
@@ -555,7 +590,7 @@ Page({
     this.setData({ decorType: key, hint: '点树枝挂上' + StageLib.DECOR[key].label + ' · 点已挂的摘下' });
   },
   onDecorUndo: function () {
-    if (this.stage.undoDecor()) { kit.haptic(this, 'remove'); kit.toast(this, '已撤销上一件', 1100); }
+    if (this.stage.undoDecor()) { kit.haptic(this, 'remove'); sound.chime('prop'); kit.toast(this, '已撤销上一件', 1100); }
     else kit.toast(this, '还没有挂装饰', 1100);
   },
   onDecorClear: function () {

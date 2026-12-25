@@ -16,3 +16,6 @@ node_modules/
 *.log
 .tools/
 .shots/
+
+# ---- 微信开发者工具的个人本地配置（机型、本地设置） ----
+ar-xmas-miniprogram/project.private.config.json
