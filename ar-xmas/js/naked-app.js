@@ -8,6 +8,8 @@
   U.hydrateIcons();
 
   const FOV = 38, HOLD_MS = 500;
+  // 镜头仰角范围（相对地面）：贴着雪地往上看，到接近俯视。水平方向不限，可以绕树转一圈
+  const ELEV_MIN = -0.06, ELEV_MAX = 1.32;
   const root = document.documentElement;
   const cssPx = function (name) { return parseFloat(getComputedStyle(root).getPropertyValue(name)) || 0; };
 
@@ -87,11 +89,16 @@
   /* ---------- 取景：光环外沿 + 所有好物完整入画；场景中心落在顶栏与底栏之间 ---------- */
   const view = {
     yaw: 0, pitch: 0, tYaw: 0, tPitch: 0, zoom: 1, tZoom: 1,
-    baseDist: 5.8, elev: 0.17, target: new THREE.Vector3()
+    baseDist: 5.8, elev: 0.10, target: new THREE.Vector3(),
+    fitElev: NaN, fitDist: 5.8, fitDy: 0, curDy: 0     // 当前仰角对应的取景结果
   };
   let lastInteract = 0;
   const _fp = new THREE.Vector3(), _fq = new THREE.Vector3();
-  function frame() {
+  const pitchMin = function () { return ELEV_MIN - view.elev; }, pitchMax = function () { return ELEV_MAX - view.elev; };
+  /* 按给定仰角取景：把树顶和光环沿的 8 个点投影到屏幕上，收放距离并居中，
+   * 保证整棵树（含光环近端）完整落在顶部栏与底部操作栏之间。
+   * 环视时俯仰一变就重算一次，只有几十次投影。 */
+  function computeFit(elev) {
     const w = window.innerWidth, h = window.innerHeight;
     const tan = Math.tan(FOV * Math.PI / 360);
     const landscape = h < 480;
@@ -100,13 +107,12 @@
     const R = world.frameRadius ? world.frameRadius() : world.spec.ringR * 1.06;
     const contentH = world.contentHeight ? world.contentHeight() : world.spec.treeH * 1.2;
     view.target.set(0, contentH * 0.5, 0);
-    view.baseDist = (contentH + R) / (2 * tan * Math.max(0.3, 1 - (top + bottom) / h));
-    // 把树顶和光环外沿投影到屏幕上，按实际投影收放距离并居中：光环近端总比树根更低，只按高度估会压到底栏下面
+    let dist = (contentH + R) / (2 * tan * Math.max(0.3, 1 - (top + bottom) / h));
     const yHi = 1 - 2 * top / h, yLo = -1 + 2 * bottom / h, lx = 1 - 24 / w;
     let dy = 0;
     for (let k = 0; k < 4; k++) {
       camera.setViewOffset(w, h, 0, dy, w, h);
-      camera.position.set(0, view.target.y + Math.sin(view.elev) * view.baseDist, Math.cos(view.elev) * view.baseDist);
+      camera.position.set(0, view.target.y + Math.sin(elev) * dist, Math.cos(elev) * dist);
       camera.lookAt(view.target);
       camera.updateMatrixWorld();
       camera.updateProjectionMatrix();
@@ -119,12 +125,16 @@
       take(_fp.set(0, contentH, 0));
       const s = Math.max(xMax / lx, (yTop - yBot) / (yHi - yLo));
       dy += ((yHi + yLo) / 2 - (yTop + yBot) / 2) * h / 2;
-      view.baseDist *= Math.max(0.5, Math.min(2, s));
+      dist *= Math.max(0.5, Math.min(2, s));
     }
-    if (Math.abs(dy) > 0.5) camera.setViewOffset(w, h, 0, dy, w, h); else camera.clearViewOffset();
+    return { dist: dist, dy: dy };
+  }
+  function frame() {
+    const f = computeFit(view.elev);
+    view.baseDist = f.dist;
+    view.fitElev = view.elev; view.fitDist = f.dist; view.fitDy = f.dy;
   }
   world.onLayout = function () { frame(); camera.updateProjectionMatrix(); };
-
   function resize() {
     const w = window.innerWidth, h = window.innerHeight;
     renderer.setSize(w, h);
@@ -356,15 +366,13 @@
       // 记录最近 120ms 的横向速度，松手时判断是否「甩动旋转」
       if (nowM - p.vxAt > 120) p.vx = 0;
       p.vx = p.vx * 0.5 + (dx / dtm) * 0.5; p.vxAt = nowM;
-      if (!gyro.on) {
-        view.tYaw = U.clamp(view.tYaw - dx * 0.0052, -0.62, 0.62);
-        view.tPitch = U.clamp(view.tPitch + dy * 0.0036, -0.24, 0.24);
-      }
+      view.tYaw -= dx * 0.0052;                              // 水平不限：绕着树转一圈
+      view.tPitch = U.clamp(view.tPitch + dy * 0.0036, pitchMin(), pitchMax());
     } else if (pointers.size === 2) {
       p.x = e.clientX; p.y = e.clientY;
       const arr = Array.from(pointers.values());
       const d = Math.hypot(arr[0].x - arr[1].x, arr[0].y - arr[1].y);
-      view.tZoom = U.clamp(zoomStart * (d / pinchStart), 0.66, 1.9);
+      view.tZoom = U.clamp(zoomStart * (d / pinchStart), 0.5, 2.4);
     }
     if (pointers.size === 1) { p.x = e.clientX; p.y = e.clientY; }
     markInteract();
@@ -382,6 +390,8 @@
         lastTap = { x: tap.x, y: tap.y, t: now };
         const onObject = lastHit && now - lastHitAt < 340 && lastHit.kind !== 'sky' && lastHit.kind !== 'ground';
         if (isDouble && !onObject && !world.isDecorMode()) {
+          // 水平已经不限圈数：先把当前角度折回 ±π 再回正面，走最短的一段
+          view.yaw = ((view.yaw + Math.PI) % (Math.PI * 2) + Math.PI * 2) % (Math.PI * 2) - Math.PI;
           view.tYaw = 0; view.tPitch = 0; view.tZoom = 1;
           lastTap = null;
           U.haptic('toggle');
@@ -402,7 +412,7 @@
   el.addEventListener('pointercancel', endPointer);
   el.addEventListener('wheel', function (e) {
     e.preventDefault();
-    view.tZoom = U.clamp(view.tZoom * (e.deltaY > 0 ? 0.92 : 1.08), 0.66, 1.9);
+    view.tZoom = U.clamp(view.tZoom * (e.deltaY > 0 ? 0.92 : 1.08), 0.5, 2.4);
     markInteract();
   }, { passive: false });
 
@@ -508,6 +518,7 @@
 
   /* ---------- 自己挂装饰 ---------- */
   const dock = $('#dock'), tray = $('#tray');
+  const syncDecorRow = U.scrollFade(tray.querySelector('.tray-decor'));   // 装饰种类多了窄屏要横滑：右缘渐隐提示后面还有
   let decorType = 'ballRed';
   function saveDecor() { U.prefs.set(decorKey(world.treeId), world.getDecor()); }
   function syncTray() {
@@ -519,6 +530,7 @@
     document.body.classList.toggle('decor', on);
     if (on) {
       setSheet(false);
+      if (syncDecorRow) syncDecorRow();
       showHint('点树枝挂上装饰 · 点已挂的摘下');
       U.toast('挑一颗装饰，点树枝挂上去', 2200);
     } else {
@@ -663,20 +675,26 @@
   const guard = U.fpsGuard(function () { downgrade(); }, { limit: 38 });
   function renderNow(dt) {
     const t = performance.now() / 1000;
-    // 陀螺仪 / 自动视差
+    // 陀螺仪视差 / 空闲时的轻微摆动：都叠加在用户停下时的朝向上，不会把镜头拉回正面
+    let swYaw = 0, swPitch = 0;
     if (gyro.on && gyro.hasData) {
-      view.tYaw = gyro.yaw; view.tPitch = gyro.pitch;
+      swYaw = gyro.yaw; swPitch = gyro.pitch;
     } else if (!gyro.on && pointers.size === 0 && (performance.now() - lastInteract > 2600) && !(rec && rec.active) && !U.reduceMotion) {
-      view.tYaw = 0.10 * Math.sin(t * 0.55);
-      view.tPitch = 0.022 * Math.sin(t * 0.4 + 0.6);
+      swYaw = 0.10 * Math.sin(t * 0.55);
+      swPitch = 0.022 * Math.sin(t * 0.4 + 0.6);
     }
     const k = 1 - Math.exp(-Math.max(dt, 0.001) * 9);
-    view.yaw += (view.tYaw - view.yaw) * k;
-    view.pitch += (view.tPitch - view.pitch) * k;
+    view.yaw += (view.tYaw + swYaw - view.yaw) * k;
+    view.pitch += (U.clamp(view.tPitch + swPitch, pitchMin(), pitchMax()) - view.pitch) * k;
     view.zoom += (view.tZoom - view.zoom) * k;
 
-    const dist = view.baseDist / view.zoom;
-    const elev = view.elev + view.pitch;
+    const elev = U.clamp(view.elev + view.pitch, ELEV_MIN, ELEV_MAX);
+    // 俯仰一变就按新仰角重新取景；镜头始终留在天幕里面
+    if (!(Math.abs(elev - view.fitElev) <= 0.004)) {
+      const f = computeFit(elev);
+      view.fitElev = elev; view.fitDist = f.dist; view.fitDy = f.dy;
+    }
+    const dist = Math.min(view.fitDist / view.zoom, XmasScene.SKY_R * 0.8);
     camera.position.set(
       view.target.x + Math.sin(view.yaw) * Math.cos(elev) * dist,
       view.target.y + Math.sin(elev) * dist,
@@ -684,6 +702,11 @@
     );
     camera.lookAt(view.target);
     camera.updateMatrixWorld();
+    if (Math.abs(view.fitDy - view.curDy) > 0.25) {       // 视口偏移：把画面往下压，给顶栏让位
+      view.curDy = view.fitDy;
+      if (Math.abs(view.fitDy) > 0.5) camera.setViewOffset(window.innerWidth, window.innerHeight, 0, view.fitDy, window.innerWidth, window.innerHeight);
+      else camera.clearViewOffset();
+    }
 
     world.update(dt, t, camera);
     if (composer) composer.render(); else renderer.render(world.scene, camera);

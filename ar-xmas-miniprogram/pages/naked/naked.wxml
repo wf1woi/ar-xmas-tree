@@ -40,12 +40,12 @@
 
   <!-- 自己挂装饰：底栏换成装饰托盘 -->
   <view class="tray" style="bottom:{{safeBottom + 12}}px" wx:if="{{!clean && decor}}">
-    <view class="tray-row">
+    <scroll-view class="tray-row tray-decor" scroll-x enhanced="{{true}}" show-scrollbar="{{false}}">
       <view class="tray-btn {{decorType === item.key ? 'on' : ''}}" wx:for="{{decorTypes}}" wx:key="key" hover-class="tray-btn-hover"
         data-key="{{item.key}}" bindtap="onDecorType" aria-label="{{item.label}}">
         <view class="{{item.cls}}"></view><text>{{item.label}}</text>
       </view>
-    </view>
+    </scroll-view>
     <view class="tray-row tray-tools">
       <view class="btn btn-quiet" hover-class="btn-quiet-hover" bindtap="onDecorUndo"><view class="ico ic-undo"></view>撤销</view>
       <view class="btn btn-quiet" hover-class="btn-quiet-hover" bindtap="onDecorClear"><view class="ico ic-trash"></view>清空</view>
@@ -94,6 +94,15 @@
         <view class="row">
           <view class="row-label">自己挂装饰<text class="row-sub">挑一颗彩球，点树枝挂上去</text></view>
           <view class="row-action" hover-class="dock-btn-hover" bindtap="onDecorStart"><view class="ico ic-ball"></view>开始</view>
+        </view>
+      </view>
+
+      <view class="sec">
+        <view class="sec-label"><b>场景小景</b>摆在树周围的雪地上，可多选</view>
+        <view class="chips">
+          <view class="chip {{item.on ? 'on' : ''}}" wx:for="{{propList}}" wx:key="key" hover-class="chip-hover" data-key="{{item.key}}" bindtap="onPropToggle">
+            <text>{{item.label}}</text>
+          </view>
         </view>
       </view>
 

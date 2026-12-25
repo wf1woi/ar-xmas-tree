@@ -133,6 +133,9 @@ button { margin: 0; padding: 0; background: none; line-height: inherit; font-siz
   box-shadow: 0 12rpx 40rpx rgba(0, 0, 0, .4);
 }
 .tray-row { display: flex; gap: 8rpx; }
+/* 装饰种类多了一行放不下：整行横滑，按钮保持点得中的大小 */
+.tray-decor { white-space: nowrap; width: 100%; }
+.tray-decor .tray-btn { display: inline-flex; width: 96rpx; margin-right: 8rpx; vertical-align: top; }
 .tray-row + .tray-row { margin-top: 12rpx; }
 .tray-btn {
   flex: 1; min-width: 0; height: 112rpx; border-radius: 28rpx;

@@ -70,6 +70,8 @@
     bell: '<path d="M6 8a6 6 0 0 1 12 0c0 7 3 9 3 9H3s3-2 3-9"/><path d="M10.3 21a1.9 1.9 0 0 0 3.4 0"/>',
     ball: '<circle cx="12" cy="13.5" r="6.5"/><path d="M10 4h4v3h-4z"/>',
     cane: '<path d="M15 21V8a4 4 0 0 0-8 0v1"/><path d="M7 11h3"/>',
+    bow: '<path d="M10.6 11.2 5.6 8.4a1.7 1.7 0 0 0-2.6 1.5v4.2a1.7 1.7 0 0 0 2.6 1.5l5-2.8"/><path d="m13.4 11.2 5-2.8a1.7 1.7 0 0 1 2.6 1.5v4.2a1.7 1.7 0 0 1-2.6 1.5l-5-2.8"/><rect x="10.4" y="10.2" width="3.2" height="3.6" rx="1"/><path d="m11.4 13.8-1.6 6.4 2.2-1.4 2.2 1.4-1.6-6.4"/>',
+    icicle: '<path d="M3 7h18"/><path d="m6 7 1.5 9L9 7"/><path d="m10.5 7 1.5 13L13.5 7"/><path d="m15 7 1.5 8L18 7"/>',
     hand: '<path d="M18 11V6a2 2 0 0 0-4 0v5"/><path d="M14 10V4a2 2 0 0 0-4 0v2"/><path d="M10 10.5V6a2 2 0 0 0-4 0v8"/><path d="m7 15-1.8-1.8a2 2 0 0 0-2.8 2.8l3.6 3.6C7.5 21.1 9.2 22 12 22h2a8 8 0 0 0 8-8V7a2 2 0 0 0-4 0v5"/>',
     trash: '<path d="M3 6h18"/><path d="M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6"/><path d="M8 6V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2"/>',
     info: '<circle cx="12" cy="12" r="10"/><path d="M12 16v-4"/><path d="M12 8h.01"/>',
@@ -461,6 +463,19 @@
     wrap.style.setProperty('--p', p == null ? 0 : U.clamp(p, 0, 1));
     const pct = U.$('[data-pct]', wrap);
     if (pct) pct.textContent = p == null ? '' : Math.round(p * 100) + '%';
+  };
+
+  /* 横向可滑的一排按钮：没滑到头时给行加 edge-end（样式里做右缘渐隐）。返回手动同步的函数，行从隐藏变显示后要调一次 */
+  U.scrollFade = function (el) {
+    if (!el) return null;
+    const sync = function () {
+      const more = el.scrollWidth - el.clientWidth - el.scrollLeft;
+      el.classList.toggle('edge-end', more > 4);
+    };
+    el.addEventListener('scroll', sync, { passive: true });
+    window.addEventListener('resize', sync);
+    sync();
+    return sync;
   };
 
   global.U = U;

@@ -933,6 +933,7 @@
 
   /* ---------- 自己挂装饰 ---------- */
   const dock = $('#dock'), tray = $('#tray');
+  const syncDecorRow = U.scrollFade(tray.querySelector('.tray-decor'));   // 装饰种类多了窄屏要横滑：右缘渐隐提示后面还有
   let decorType = 'ballRed';
   function syncTray() {
     U.$$('.tray-btn[data-decor]', tray).forEach(function (b) { U.setPressed(b, b.dataset.decor === decorType); });
@@ -943,6 +944,7 @@
     document.body.classList.toggle('decor', on);
     if (on) {
       setSheet(false);
+      if (syncDecorRow) syncDecorRow();
       showHint('点树枝挂上装饰 · 点已挂的摘下');
       U.toast('挑一颗装饰，点树枝挂上去', 2200);
     } else {

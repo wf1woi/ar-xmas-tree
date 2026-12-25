@@ -8,6 +8,8 @@ const RAD = Math.PI / 180;
 const HINT_DEFAULT = '点树、星星、礼物都有反应 · 长按放许愿灯 · 摇一摇下雪';
 const HOLD_SHOW = 140;      // 按下多久出现进度环
 const HOLD_MS = 500;        // 按住多久触发许愿灯
+const PITCH_MIN = -0.16;    // 抬头：视线压到地平线略往下，能看到月亮和整片星空
+const PITCH_MAX = 0.42;     // 低头：俯角约 31°，再低这棵「纸片树」就不好看了
 
 function themeMeta(name) {
   const th = StageLib.THEMES[name] || StageLib.THEMES.classic;
@@ -18,6 +20,14 @@ function themeList(current) {
     const th = StageLib.THEMES[k];
     return { key: k, label: th.label, dot: th.dot, on: k === current };
   });
+}
+function propChips(current) {
+  return StageLib.PROP_KEYS.map(function (k) {
+    return { key: k, label: StageLib.PROPS[k].label, on: current.indexOf(k) >= 0 };
+  });
+}
+function normProps(list) {
+  return StageLib.PROP_KEYS.filter(function (k) { return Array.isArray(list) && list.indexOf(k) >= 0; });
 }
 
 Page({
@@ -42,8 +52,12 @@ Page({
       { key: 'ballIce', label: '冰蓝球', cls: 'orn orn-ice' },
       { key: 'star', label: '星星', cls: 'ico ic-star' },
       { key: 'bell', label: '铃铛', cls: 'ico ic-bell' },
-      { key: 'cane', label: '糖杖', cls: 'ico ic-cane' }
+      { key: 'cane', label: '糖杖', cls: 'ico ic-cane' },
+      { key: 'bow', label: '蝴蝶结', cls: 'ico ic-bow' },
+      { key: 'icicle', label: '冰凌', cls: 'ico ic-icicle' },
+      { key: 'snowflake', label: '雪花', cls: 'ico ic-snowflake' }
     ],
+    propList: [],
     snow: true,
     haptics: true,
     shake: false,
@@ -58,10 +72,12 @@ Page({
     this.sys = sys;
     this.prefs = kit.loadPrefs();
     this.prefs.haptics = this.prefs.haptics !== false;
+    // 场景小景：没存过就用默认那几样
+    this.props = Array.isArray(this.prefs.props) ? normProps(this.prefs.props) : StageLib.DEFAULT_PROPS.slice();
     const themeName = StageLib.THEMES[this.prefs.theme] ? this.prefs.theme : 'classic';
     this.setData({
       sb: sys.sb, safeBottom: sys.safeBottom,
-      theme: themeMeta(themeName), themeList: themeList(themeName),
+      theme: themeMeta(themeName), themeList: themeList(themeName), propList: propChips(this.props),
       snow: this.prefs.snow !== false, haptics: this.prefs.haptics, shake: !!this.prefs.shake
     });
     this._toastTimer = null;
@@ -122,9 +138,11 @@ Page({
         }
       } catch (e) { /* 没有离屏画布就每帧直接画 */ }
       stage.setDecor(kit.storage.get('xmas.decor', []));
+      stage.setProps(this.props);
       stage.popIn();
 
-      this.view = { yaw: 0, pitch: 0, tYaw: 0, tPitch: 0, zoom: 1, tZoom: 1 };
+      // baseYaw / basePitch 是手指停下的朝向；空闲摆动和陀螺仪都叠在它上面，不会把镜头拉回正面
+      this.view = { yaw: 0, pitch: 0, tYaw: 0, tPitch: 0, zoom: 1, tZoom: 1, baseYaw: 0, basePitch: 0 };
       this.sparks = Sparks.create();
       this.sparks.setPalette(stage.theme());
       this.lastInteract = 0;
@@ -172,11 +190,11 @@ Page({
 
     // 陀螺仪 / 自动视差
     if (this.gyroOn && this.gyroData && this.gyroData.has) {
-      v.tYaw = this.gyroData.yaw;
-      v.tPitch = this.gyroData.pitch;
+      v.tYaw = v.baseYaw + this.gyroData.yaw;
+      v.tPitch = v.basePitch + this.gyroData.pitch;
     } else if (!this.gyroOn && !this.touching && (now - this.lastInteract > 2600)) {
-      v.tYaw = 0.10 * Math.sin(t * 0.55);
-      v.tPitch = 0.022 * Math.sin(t * 0.4 + 0.6);
+      v.tYaw = v.baseYaw + 0.10 * Math.sin(t * 0.55);
+      v.tPitch = v.basePitch + 0.022 * Math.sin(t * 0.4 + 0.6);
     }
     const k = 1 - Math.exp(-dt * 9);
     v.yaw += (v.tYaw - v.yaw) * k;
@@ -220,6 +238,8 @@ Page({
     if (this.data.clean) { this.setData({ clean: false }); kit.haptic(this, 'toggle'); return; }
     this.touching = true;
     this.lastInteract = Date.now();
+    // 从当前看到的角度接着拖：把摆动 / 陀螺仪的偏移收进基准，手指一动镜头不跳
+    if (this.view) { this.view.baseYaw = this.view.tYaw; this.view.basePitch = this.view.tPitch; }
     const ts = e.touches || [];
     if (ts.length === 1) {
       const now = Date.now();
@@ -256,8 +276,11 @@ Page({
       const dx = x - this._tx, dy = y - this._ty;
       this._moveAcc = (this._moveAcc || 0) + Math.abs(dx) + Math.abs(dy);
       if (this._moveAcc > 10) { this._tapMoved = true; this._downMoved = true; this.cancelPress(); }
-      v.tYaw = Math.max(-0.62, Math.min(0.62, v.tYaw - dx * 0.0052));
-      v.tPitch = Math.max(-0.24, Math.min(0.24, v.tPitch + dy * 0.0036));
+      // 水平不受限，可以绕着树转一整圈；角度收回 ±π 里，免得越转越大
+      v.baseYaw -= dx * 0.0052;
+      if (v.baseYaw > Math.PI || v.baseYaw < -Math.PI) v.baseYaw -= Math.PI * 2 * Math.floor((v.baseYaw + Math.PI) / (Math.PI * 2));
+      v.tYaw = v.baseYaw;
+      v.basePitch = v.tPitch = Math.max(PITCH_MIN, Math.min(PITCH_MAX, v.basePitch + dy * 0.0036));
       // 横向速度（px/s），松手时用来判断「甩动」
       const now = Date.now(), ms = Math.max(8, now - this._lastMoveT);
       this._vx = this._vx * 0.5 + ((x - this._lastMoveX) / ms * 1000) * 0.5;
@@ -293,7 +316,9 @@ Page({
 
   resetView: function () {
     const v = this.view;
-    v.tYaw = 0; v.tPitch = 0; v.tZoom = 1;
+    // 先把当前角度折回 ±π，再回正面：转了大半圈也只走最近的那段路
+    v.yaw = ((v.yaw + Math.PI) % (Math.PI * 2) + Math.PI * 2) % (Math.PI * 2) - Math.PI;
+    v.baseYaw = v.tYaw = 0; v.basePitch = v.tPitch = 0; v.tZoom = 1;
     this.stage.spin(0);
     kit.haptic(this, 'toggle');
     kit.toast(this, '视角已复位', 1200);
@@ -424,6 +449,18 @@ Page({
     this.savePref('shake', on);
     this.setData({ shake: on });
     if (on) this.startShake(false); else this.stopShake(false);
+  },
+  /* ---------- 场景小景 ---------- */
+  onPropToggle: function (e) {
+    const key = e.currentTarget.dataset.key;
+    if (!StageLib.PROPS[key] || !this.stage) return;
+    const i = this.props.indexOf(key);
+    if (i >= 0) this.props.splice(i, 1); else this.props.push(key);
+    this.props = normProps(this.props);
+    this.stage.setProps(this.props);
+    this.savePref('props', this.props);
+    this.setData({ propList: propChips(this.props) });
+    kit.haptic(this, 'toggle');
   },
   onClean: function () {
     kit.haptic(this, 'toggle');

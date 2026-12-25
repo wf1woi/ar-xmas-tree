@@ -31,6 +31,7 @@ Page({
       stage.state.inset = { top: 48, bottom: 44 };   // 让开场景段上下的渐隐带
       stage.state.rotateSpeed = 0.18;
       stage.state.snowOn = this.prefs.snow !== false;
+      stage.setProps([]);            // 首页只留一棵树，小景都收起来
       try {
         if (wx.createOffscreenCanvas) {
           stage.setLayerFactory((w, h) => {
