@@ -1,0 +1,45 @@
+<view class="wrap">
+  <canvas type="2d" id="stage" class="stage" disable-scroll="true"
+    bindtouchstart="onTouchStart" bindtouchmove="onTouchMove" bindtouchend="onTouchEnd" bindtouchcancel="onTouchEnd"></canvas>
+
+  <!-- 顶部 HUD -->
+  <view class="hud" style="top:{{sb + 10}}px" wx:if="{{!clean}}">
+    <view class="pill live"><view class="dot"></view><text>{{statusText}}</text></view>
+    <view class="pill ghost">{{viewText}}</view>
+    <view class="pill clock">{{clock}}</view>
+  </view>
+
+  <view class="hint" style="bottom:{{safeBottom + 118}}px" wx:if="{{!clean}}">单指拖动环视 · 双指缩放 · 轻点撒星尘 · 双击复位</view>
+
+  <!-- 底部操作栏 -->
+  <view class="dock" style="bottom:{{safeBottom + 18}}px" wx:if="{{!clean}}">
+    <view class="dbtn" hover-class="dbtn-hover" bindtap="onTheme">
+      <text class="ico">◈</text><text class="lbl">换主题</text>
+    </view>
+    <view class="dbtn" hover-class="dbtn-hover" bindtap="onClean">
+      <text class="ico">✦</text><text class="lbl">清净</text>
+    </view>
+    <view class="dbtn primary" hover-class="dbtn-hover" bindtap="onPhoto">
+      <text class="ico">◎</text><text class="lbl">拍照</text>
+    </view>
+    <view class="dbtn" hover-class="dbtn-hover" bindtap="onGyro">
+      <text class="ico">↻</text><text class="lbl">{{gyroOn ? '陀螺仪开' : '陀螺仪'}}</text>
+    </view>
+  </view>
+
+  <view class="clean-tip" wx:if="{{clean}}" bindtap="onClean">轻触屏幕恢复界面</view>
+
+  <view class="toast" wx:if="{{toast}}">{{toast}}</view>
+
+  <!-- 成品弹窗 -->
+  <view class="mask" wx:if="{{photo}}" bindtap="onClosePhoto">
+    <view class="photo-card" catchtap="noop">
+      <image class="photo-img" src="{{photo}}" mode="widthFix" show-menu-by-longpress="true"></image>
+      <view class="photo-tip">长按图片可保存 / 转发给朋友</view>
+      <view class="photo-actions">
+        <view class="pbtn ghost" hover-class="dbtn-hover" bindtap="onClosePhoto">继续玩</view>
+        <view class="pbtn solid" hover-class="dbtn-hover" bindtap="onSharePhoto">分享图片</view>
+      </view>
+    </view>
+  </view>
+</view>

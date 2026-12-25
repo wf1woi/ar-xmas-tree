@@ -1,0 +1,20 @@
+{
+  "pages": [
+    "pages/index/index",
+    "pages/naked/naked",
+    "pages/ar/ar"
+  ],
+  "window": {
+    "navigationStyle": "custom",
+    "backgroundColor": "#05040c",
+    "backgroundColorTop": "#05040c",
+    "backgroundColorBottom": "#05040c",
+    "backgroundTextStyle": "light",
+    "navigationBarBackgroundColor": "#05040c",
+    "navigationBarTextStyle": "white",
+    "navigationBarTitleText": "AR 圣诞树"
+  },
+  "lazyCodeLoading": "requiredComponents",
+  "style": "v2",
+  "sitemapLocation": "sitemap.json"
+}

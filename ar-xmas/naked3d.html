@@ -1,0 +1,85 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover">
+<meta name="theme-color" content="#05030c">
+<title>AR 圣诞树 · 裸眼 3D 舞台</title>
+<link rel="icon" href="data:,">
+<link rel="stylesheet" href="css/app.css">
+</head>
+<body class="page-stage">
+  <div id="stage" class="stage"></div>
+
+  <!-- 顶部 HUD -->
+  <div class="hud-top">
+    <div class="pill live" id="gyroPill"><i class="dot"></i><span id="gyroText">自动视差 · 拖动环视</span></div>
+    <div class="pill ghost" id="zoomPill">90° 正视 · 40cm</div>
+    <div class="pill clock" id="clock">--:--</div>
+  </div>
+
+  <!-- 音乐浮钮 / 造型浮钮 -->
+  <button class="fab fab-2" id="btnTree" type="button" aria-label="换圣诞树造型" title="换圣诞树造型"><span class="fab-txt">造型</span></button>
+  <button class="fab" id="btnMusic" type="button" aria-label="圣诞铃声" title="圣诞铃声"><span>♪</span></button>
+
+  <!-- 底部操作 -->
+  <div class="dock" id="dock">
+    <button class="dock-btn" id="btnTheme" type="button"><span class="ico">◈</span><span>换主题</span></button>
+    <button class="dock-btn" id="btnClean" type="button"><span class="ico">✦</span><span>清净</span></button>
+    <button class="dock-btn primary" id="btnPhoto" type="button"><span class="ico">◎</span><span>拍照</span></button>
+    <button class="dock-btn" id="btnRec" type="button"><span class="ico rec"></span><span id="recLabel">录像</span></button>
+    <button class="dock-btn" id="btnMore" type="button"><span class="ico">⋯</span><span>更多</span></button>
+  </div>
+
+  <!-- 更多面板 -->
+  <div class="sheet" id="sheet" hidden>
+    <div class="sheet-head">
+      <div class="sheet-title">设置</div>
+      <button class="sheet-close" id="sheetClose" type="button">完成</button>
+    </div>
+    <div class="sheet-row">
+      <div class="sheet-label">自动旋转</div>
+      <label class="switch"><input type="checkbox" id="optRotate" checked><i></i></label>
+    </div>
+    <div class="sheet-row">
+      <div class="sheet-label">飘雪 <small>柔光雪粒 + 六角雪花</small></div>
+      <label class="switch"><input type="checkbox" id="optSnow" checked><i></i></label>
+    </div>
+    <div class="sheet-row">
+      <div class="sheet-label">照片水印 <small>成品角落加 Merry Christmas</small></div>
+      <label class="switch"><input type="checkbox" id="optMark" checked><i></i></label>
+    </div>
+    <div class="sheet-row">
+      <div class="sheet-label">圣诞铃声 <small>纯合成 Jingle Bells + 互动音效（点树 / 拆礼物 / 放烟花）</small></div>
+      <label class="switch"><input type="checkbox" id="optMusic"><i></i></label>
+    </div>
+    <div class="sheet-row">
+      <div class="sheet-label">陀螺仪视差 <small>倾斜手机看立体层次，需授权</small></div>
+      <button class="btn-mini" id="btnGyro" type="button">开启</button>
+    </div>
+    <div class="sheet-row">
+      <div class="sheet-label" style="white-space:nowrap">当前主题</div>
+      <div class="theme-list" id="themeList"></div>
+    </div>
+    <div class="sheet-row sheet-block">
+      <div class="sheet-label">圣诞树造型 <small>写实冷杉 / 雪松银装 / 奶油雪松 / 原版低模，点一下立刻换</small></div>
+      <div class="chip-list" id="treeList"></div>
+    </div>
+    <div class="sheet-row sheet-block">
+      <div class="sheet-label">场景好物 <small>可多选，摆到树周围；点它们会蹦一下</small></div>
+      <div class="chip-list" id="propList"></div>
+    </div>
+    <a class="sheet-link" href="index.html">返回首页 / 体验真实 AR →</a>
+  </div>
+
+  <div class="hint" id="hint">拖动环视 · 点树 / 星星 / 礼物互动 · 长按许愿灯 · 甩动起雪</div>
+  <div class="toast" id="toast"></div>
+
+  <script src="assets/lib/three.min.js"></script>
+  <script src="assets/lib/GLTFLoader.js"></script>
+  <script src="js/util.js"></script>
+  <script src="js/jingle.js"></script>
+  <script src="js/xmas-scene.js"></script>
+  <script src="js/naked-app.js"></script>
+</body>
+</html>

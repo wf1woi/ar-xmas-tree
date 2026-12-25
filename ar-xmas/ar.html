@@ -1,0 +1,97 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover">
+<meta name="theme-color" content="#000000">
+<title>真实 AR · 桌面上的圣诞树</title>
+<link rel="icon" href="data:,">
+<link rel="stylesheet" href="css/app.css">
+</head>
+<body class="page-ar">
+  <div id="arStage" class="ar-stage">
+    <canvas id="arGL"></canvas>
+    <div class="ar-mask">
+      <div class="ar-frame" id="arFrame"><i></i><i></i><i></i><i></i></div>
+    </div>
+  </div>
+
+  <div class="hud-top">
+    <div class="pill live warn" id="modePill"><i class="dot"></i><span id="modeText">正在准备…</span></div>
+    <div class="pill ghost" id="torchPill" hidden>补光</div>
+    <div class="pill clock" id="clock">--:--</div>
+  </div>
+
+  <div class="ar-center-tip" id="centerTip">
+    <b>把手机对准桌面上的标记卡</b><br>
+    圣诞树会「长」在卡片上，移动手机也稳稳不动<br>
+    没有卡片？直接拖动屏幕也能手动摆放
+  </div>
+
+  <div class="hint" id="hint">拖动摆放 · 双指缩放 / 旋转 · 轻点互动 · 长按许愿灯</div>
+
+  <button class="fab" id="btnMusic" type="button" aria-label="圣诞铃声" title="圣诞铃声"><span>♪</span></button>
+
+  <div class="dock" id="dock">
+    <button class="dock-btn" id="btnMarker" type="button"><span class="ico">▣</span><span>设置</span></button>
+    <button class="dock-btn" id="btnTorch" type="button"><span class="ico">✺</span><span>补光</span></button>
+    <button class="dock-btn primary" id="btnPhoto" type="button"><span class="ico">◎</span><span>拍照</span></button>
+    <button class="dock-btn" id="btnRec" type="button"><span class="ico rec"></span><span id="recLabel">录像</span></button>
+    <button class="dock-btn" id="btnReset" type="button"><span class="ico">↺</span><span>复位</span></button>
+  </div>
+
+  <div class="sheet" id="markerSheet" hidden>
+    <div class="sheet-head">
+      <div class="sheet-title">设置 · 标记卡</div>
+      <button class="sheet-close" id="markerSheetClose" type="button">完成</button>
+    </div>
+    <div class="sheet-row">
+      <div class="sheet-label" style="white-space:nowrap">主题</div>
+      <div class="theme-list" id="themeList"></div>
+    </div>
+    <div class="sheet-row sheet-block">
+      <div class="sheet-label">圣诞树造型 <small>写实冷杉 / 雪松银装 / 奶油雪松 / 原版低模，点一下立刻换</small></div>
+      <div class="chip-list" id="treeList"></div>
+    </div>
+    <div class="sheet-row sheet-block">
+      <div class="sheet-label">场景好物 <small>可多选，摆到树周围；点它们会蹦一下</small></div>
+      <div class="chip-list" id="propList"></div>
+    </div>
+    <div class="sheet-row">
+      <div class="sheet-label">飘雪 <small>柔光雪粒 + 六角雪花</small></div>
+      <label class="switch"><input type="checkbox" id="optSnow" checked><i></i></label>
+    </div>
+    <div class="sheet-row">
+      <div class="sheet-label">照片水印 <small>成品角落加 Merry Christmas</small></div>
+      <label class="switch"><input type="checkbox" id="optMark" checked><i></i></label>
+    </div>
+    <div class="sheet-row">
+      <div class="sheet-label">圣诞铃声 <small>纯合成 Jingle Bells + 互动音效（点树 / 拆礼物 / 放烟花）</small></div>
+      <label class="switch"><input type="checkbox" id="optMusic"><i></i></label>
+    </div>
+    <div class="sheet-row" style="display:block">
+      <div style="font-size:13px;line-height:1.75;color:var(--ink-dim)">
+        <b style="color:var(--ink)">标记卡怎么用</b><br>
+        1. 点「打开标记卡」在新页面保存图片并打印（A4 纸上约 11cm 见方即可）。<br>
+        2. 卡片平放桌面，用本页对准它：树会稳稳立在卡片上，绕卡片走动也不会飘。<br>
+        3. 光线偏暗时点「补光」；没有卡片时直接手动拖动摆放。
+      </div>
+      <div style="display:flex;gap:10px;margin-top:12px">
+        <a class="btn-solid" style="display:flex;align-items:center;justify-content:center;text-decoration:none" href="marker.html" target="_blank" rel="noopener">打开标记卡</a>
+        <a class="btn-ghost" style="display:flex;align-items:center;justify-content:center;text-decoration:none" href="assets/data/pattern-hiro.png" download="xmas-marker.png">下载标记图</a>
+      </div>
+    </div>
+    <a class="sheet-link" href="index.html">← 返回首页 / 试试裸眼 3D</a>
+  </div>
+
+  <div class="toast" id="toast"></div>
+
+  <script src="assets/lib/three.min.js"></script>
+  <script src="assets/lib/GLTFLoader.js"></script>
+  <script src="assets/lib/ar-threex.js"></script>
+  <script src="js/util.js"></script>
+  <script src="js/jingle.js"></script>
+  <script src="js/xmas-scene.js"></script>
+  <script src="js/ar-app.js"></script>
+</body>
+</html>

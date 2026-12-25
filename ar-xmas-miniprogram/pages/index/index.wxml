@@ -1,0 +1,43 @@
+<view class="home">
+  <view class="glow glow-a"></view>
+  <view class="glow glow-b"></view>
+
+  <view class="inner" style="padding-top:{{sb + 26}}px">
+    <view class="kicker">CHRISTMAS · AR EXPERIENCE</view>
+    <view class="h1">把一棵会发光的圣诞树，</view>
+    <view class="h1 gold">放到你面前</view>
+    <view class="sub">同一个低模圣诞树场景，两种玩法。都支持拍照合成、保存与分享。</view>
+
+    <view class="card warm" hover-class="card-hover" bindtap="goNaked">
+      <view class="card-ico">◈</view>
+      <view class="card-title">裸眼 3D</view>
+      <view class="card-desc">深空星幕 + 环形光带 + 彩灯圣诞树，雪人、礼物、糖杖、雪花与旋绕星尘一应俱全，不用摄像头。倾斜手机（陀螺仪视差）或拖动屏幕，立体层次立刻「出屏」；轻点屏幕撒一把星尘，四种主题（含玫瑰星云）随便换。</view>
+      <view class="tags">
+        <text class="tag">陀螺仪视差</text>
+        <text class="tag">四种主题</text>
+        <text class="tag">轻点撒星尘</text>
+        <text class="tag">拍照分享</text>
+      </view>
+      <view class="go">进入裸眼 3D →</view>
+    </view>
+
+    <view class="card cool" hover-class="card-hover" bindtap="goAR">
+      <view class="card-ico">◎</view>
+      <view class="card-title">真实 AR</view>
+      <view class="card-desc">后置摄像头看真实桌面，圣诞树就站在桌上。单指拖动摆放、双指缩放旋转，点「拍照」把实景和树合成一张照片分享给朋友。</view>
+      <view class="tags">
+        <text class="tag">后置相机</text>
+        <text class="tag">桌面摆放</text>
+        <text class="tag">实景合影</text>
+        <text class="tag">轻点撒星尘</text>
+      </view>
+      <view class="go">进入真实 AR →</view>
+    </view>
+
+    <view class="foot">
+      <view class="foot-line">裸眼 3D：单指拖动 / 双指缩放 / 轻点撒星尘 / 双击复位；「清净」隐藏界面，轻触恢复。</view>
+      <view class="foot-line">真实 AR：把手机对着桌面，拖动把树摆到合适位置，轻点屏幕撒星尘；拍完照长按图片或点「分享图片」发微信。</view>
+      <view class="foot-line dim">模型为程序化简模树（纯 Canvas 绘制，无需联网下载素材）。H5 版含 AR.js 标记卡追踪与 3D 录像，见同目录 ar-xmas 网页版。</view>
+    </view>
+  </view>
+</view>

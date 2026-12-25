@@ -1,0 +1,63 @@
+<view class="wrap ar">
+  <!-- 后置摄像头实景（铺满全屏，按 cover 裁切） -->
+  <camera class="cam" device-position="back" flash="{{flash}}" resolution="high" frame-size="large"
+    binderror="onCamError"></camera>
+
+  <!-- 透明 3D 叠加层 -->
+  <canvas type="2d" id="ar" class="overlay" disable-scroll="true"
+    bindtouchstart="onTouchStart" bindtouchmove="onTouchMove" bindtouchend="onTouchEnd" bindtouchcancel="onTouchEnd"></canvas>
+
+  <!-- 顶部 HUD -->
+  <view class="hud" style="top:{{sb + 10}}px">
+    <view class="pill live"><view class="dot"></view><text>真实 AR · 桌面摆放中</text></view>
+    <view class="pill clock">{{clock}}</view>
+  </view>
+
+  <!-- 操作提示 -->
+  <view class="tip" wx:if="{{showTip && !clean}}" style="bottom:{{safeBottom + 132}}px">
+    <view class="tip-l1">单指拖动摆放 · 双指捏合缩放 / 旋转</view>
+    <view class="tip-l2">把树放到真实桌面上，点「拍照」生成实景合影</view>
+  </view>
+
+  <!-- 摄像头权限错误 -->
+  <view class="cam-err" wx:if="{{camError}}">
+    <view class="cam-err-title">无法使用摄像头</view>
+    <view class="cam-err-msg">请允许小程序使用摄像头：点下方按钮进入设置，打开「摄像头」权限后返回即可。</view>
+    <view class="cam-err-btn" bindtap="onOpenSetting">去设置</view>
+  </view>
+
+  <!-- 底部操作栏 -->
+  <view class="dock ar-dock" style="bottom:{{safeBottom + 18}}px" wx:if="{{!clean}}">
+    <view class="dbtn" hover-class="dbtn-hover" bindtap="onReset">
+      <text class="ico">↺</text><text class="lbl">复位</text>
+    </view>
+    <view class="dbtn" hover-class="dbtn-hover" bindtap="onFlash">
+      <text class="ico">✺</text><text class="lbl">{{flash === 'off' ? '补光' : '补光开'}}</text>
+    </view>
+    <view class="dbtn primary" hover-class="dbtn-hover" bindtap="onPhoto">
+      <text class="ico">◎</text><text class="lbl">拍照</text>
+    </view>
+    <view class="dbtn" hover-class="dbtn-hover" bindtap="onClean">
+      <text class="ico">✦</text><text class="lbl">清净</text>
+    </view>
+    <view class="dbtn" hover-class="dbtn-hover" bindtap="onBack">
+      <text class="ico">←</text><text class="lbl">首页</text>
+    </view>
+  </view>
+
+  <view class="clean-tip" wx:if="{{clean}}" bindtap="onClean">轻触屏幕恢复界面</view>
+
+  <view class="toast" wx:if="{{toast}}">{{toast}}</view>
+
+  <!-- 成品弹窗 -->
+  <view class="mask" wx:if="{{photo}}" bindtap="onClosePhoto">
+    <view class="photo-card" catchtap="noop">
+      <image class="photo-img" src="{{photo}}" mode="widthFix" show-menu-by-longpress="true"></image>
+      <view class="photo-tip">长按图片可保存 / 转发给朋友</view>
+      <view class="photo-actions">
+        <view class="pbtn ghost" hover-class="dbtn-hover" bindtap="onClosePhoto">继续玩</view>
+        <view class="pbtn solid" hover-class="dbtn-hover" bindtap="onSharePhoto">分享图片</view>
+      </view>
+    </view>
+  </view>
+</view>
