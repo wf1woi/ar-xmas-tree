@@ -35,6 +35,9 @@
   const LOOKAHEAD = 1.1;  // 提前排程窗口（秒）
   // 算作「出声授权」的事件：手指抬起、点击、按键（手指按下不算）
   const GESTURES = ['pointerup', 'touchend', 'click', 'keydown'];
+  // 总音量。合成的铃音本身很轻（峰值约 -15 dB），手机外放上几乎听不见，所以整体推高约 8.5 dB；
+  // 点得很快时几声音效叠在一起由后面的限幅器兜底，不会削波失真
+  const MASTER = 2.4;
 
   function usePlaybackSession() {
     try {
@@ -80,8 +83,14 @@
       usePlaybackSession();
       ctx = new AC();
       master = ctx.createGain();
-      master.gain.value = 0.9;
-      master.connect(ctx.destination);
+      master.gain.value = MASTER;
+      if (ctx.createDynamicsCompressor) {
+        // 限幅：旋律峰值在门限以下不受影响，只有叠加后冲上去的部分会被压回来
+        const limiter = ctx.createDynamicsCompressor();
+        limiter.threshold.value = -4; limiter.knee.value = 6; limiter.ratio.value = 20;
+        limiter.attack.value = 0.002; limiter.release.value = 0.12;
+        master.connect(limiter); limiter.connect(ctx.destination);
+      } else master.connect(ctx.destination);
       return true;
     } catch (e) { ctx = null; return false; }
   }
@@ -167,7 +176,7 @@
       resume();
       playSilent();
       master.gain.cancelScheduledValues(ctx.currentTime);
-      master.gain.setValueAtTime(0.9, ctx.currentTime);
+      master.gain.setValueAtTime(MASTER, ctx.currentTime);
       noteTime = ctx.currentTime + 0.1;
       cursor = 0;
       schedule();
