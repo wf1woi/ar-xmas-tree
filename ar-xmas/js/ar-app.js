@@ -471,6 +471,17 @@
   let lastGustAt = 0;
   let pressTimer = 0, pressRingTimer = 0, pressRAF = 0;
   const ring = $('#pressRing');
+  // 与裸眼 3D 页相同的处理：iPhone 上的 Safari 在手指抬起后会补发一组「模拟鼠标」pointer 事件，
+  // 手指事件之后的一小段时间里忽略鼠标类指针，免得一次点击被当成两次（双击复位抢在轻点前面）
+  let lastTouchAt = -1e9;
+  const COMPAT_MOUSE_MS = 700;
+  function isCompatMouse(e) {
+    if (e.pointerType !== 'mouse') {
+      if (e.pointerType === 'touch') lastTouchAt = performance.now();
+      return false;
+    }
+    return performance.now() - lastTouchAt < COMPAT_MOUSE_MS;
+  }
 
   function worldPerPx() {
     return (2 * MAN_FOV_TAN * man.dist) / window.innerHeight;
@@ -554,7 +565,7 @@
   }
 
   function onDown(e) {
-    if (state.phase !== 'running') return;
+    if (state.phase !== 'running' || isCompatMouse(e)) return;
     if (document.body.classList.contains('clean')) { document.body.classList.remove('clean'); U.toast('界面已恢复', 1200); return; }
     lastPointerAt = performance.now();
     markInteract();
@@ -573,6 +584,7 @@
     startGesture();
   }
   function onMove(e) {
+    if (isCompatMouse(e)) return;
     const p = pointers.get(e.pointerId);
     if (!p) return;
     lastPointerAt = performance.now();
@@ -602,6 +614,7 @@
     }
   }
   function onUp(e) {
+    if (isCompatMouse(e)) return;
     if (!pointers.has(e.pointerId)) return;
     const t = tap;
     pointers.delete(e.pointerId);
@@ -612,8 +625,9 @@
       const now = performance.now();
       const isDouble = lastTap && now - lastTap.t < 320 && Math.hypot(t.x - lastTap.x, t.y - lastTap.y) < 32;
       lastTap = { x: t.x, y: t.y, t: now };
-      const onObject = lastHit && now - lastHitAt < 340 && lastHit.kind !== 'sky' && lastHit.kind !== 'ground';
-      if (isDouble && !onObject && !world.isDecorMode()) resetPlacement();
+      // 只有「双击空白处」才复位摆放；连点地面是在连放烟花，不复位
+      const onBlank = !!lastHit && now - lastHitAt < 340 && lastHit.kind === 'sky';
+      if (isDouble && onBlank && !world.isDecorMode()) resetPlacement();
       else lastHit = tapAt(t.x, t.y), lastHitAt = now;
     }
     if (state.tracked) { gesture = null; return; }

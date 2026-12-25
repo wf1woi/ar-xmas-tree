@@ -251,6 +251,19 @@
   const hintEl = $('#hint');
   const HINT_DEFAULT = hintEl ? hintEl.textContent : '';
   let hintTimer = 0;
+  let lastTouchAt = -1e9;               // 最近一次手指碰到画面的时刻
+
+  // iPhone 上的 Safari 在手指抬起后，会紧接着补发一组「模拟鼠标」事件，同样以 pointer 事件到达。
+  // 不拦的话一次点击会被当成两次：刚挂上的装饰立刻被摘掉、放烟花的同时视角被复位。
+  // 做法：手指事件之后的一小段时间里，忽略鼠标类的指针事件。
+  const COMPAT_MOUSE_MS = 700;
+  function isCompatMouse(e) {
+    if (e.pointerType !== 'mouse') {
+      if (e.pointerType === 'touch') lastTouchAt = performance.now();
+      return false;
+    }
+    return performance.now() - lastTouchAt < COMPAT_MOUSE_MS;
+  }
 
   function hideHint() { if (hintEl) hintEl.style.opacity = '0'; }
   function showHint(text) {
@@ -338,6 +351,7 @@
   }, true);
 
   el.addEventListener('pointerdown', function (e) {
+    if (isCompatMouse(e)) return;
     markInteract();
     pointers.set(e.pointerId, { x: e.clientX, y: e.clientY, tm: performance.now(), vx: 0, vxAt: 0 });
     try { el.setPointerCapture(e.pointerId); } catch (err) { /* ignore */ }
@@ -353,6 +367,7 @@
     }
   });
   el.addEventListener('pointermove', function (e) {
+    if (isCompatMouse(e)) return;
     const p = pointers.get(e.pointerId);
     if (!p) return;
     const dx = e.clientX - p.x, dy = e.clientY - p.y;
@@ -378,6 +393,7 @@
     markInteract();
   });
   function endPointer(e) {
+    if (isCompatMouse(e)) return;
     if (!pointers.has(e.pointerId)) return;
     const p = pointers.get(e.pointerId);
     pointers.delete(e.pointerId);
@@ -388,8 +404,9 @@
         const now = performance.now();
         const isDouble = lastTap && now - lastTap.t < 320 && Math.hypot(tap.x - lastTap.x, tap.y - lastTap.y) < 32;
         lastTap = { x: tap.x, y: tap.y, t: now };
-        const onObject = lastHit && now - lastHitAt < 340 && lastHit.kind !== 'sky' && lastHit.kind !== 'ground';
-        if (isDouble && !onObject && !world.isDecorMode()) {
+        // 只有「双击空白处」才复位。连点地面是在连放烟花，连点树 / 礼物是在连着互动，都不复位
+        const onBlank = !!lastHit && now - lastHitAt < 340 && lastHit.kind === 'sky';
+        if (isDouble && onBlank && !world.isDecorMode()) {
           // 水平已经不限圈数：先把当前角度折回 ±π 再回正面，走最短的一段
           view.yaw = ((view.yaw + Math.PI) % (Math.PI * 2) + Math.PI * 2) % (Math.PI * 2) - Math.PI;
           view.tYaw = 0; view.tPitch = 0; view.tZoom = 1;
