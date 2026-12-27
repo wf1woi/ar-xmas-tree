@@ -1,6 +1,7 @@
 /* hat-app.js — AR 圣诞帽：相机实时戴帽 / 上传头像照片戴帽
  * 人脸检测用 face-api.js（TinyFaceDetector + 68 点小模型），库和模型都自带在 assets/lib/face/，不走 CDN。
- * 帽子是代码画的（红绒帽身 + 白绒边 + 绒球）。自动戴好之后可以自己拖动、双指缩放旋转：
+ * 帽子是真实素材（Wikimedia Commons / OpenClipart 的 CC0 圣诞帽，见 assets/hat/），代码画的是兜底。
+ * 自动戴好之后可以自己拖动、双指缩放旋转：
  * 开着「自动跟随」时，这些调整是相对自动位置的偏移，头一动帽子照样跟着；关掉就是纯手动。 */
 (function () {
   'use strict';
@@ -151,12 +152,31 @@
     if (!S.auto) { if (!S.manual) S.manual = defaultPose(); S.dirty = true; syncUi(); }
     if (live && performance.now() - S.seenAt > 2500) showTip('没找到脸：正对镜头、光线亮一点；也可以直接把帽子拖到头上');
   }
-  // 画帽子：帽檐中点在 (X, Y)，帽檐宽 wpx，旋转 rot。形状按帽檐宽度 = 1 来定
+  // 帽子素材：Wikimedia Commons / OpenClipart 的圣诞帽（CC0 公有领域，见 assets/hat/README.md）。
+  // 已转正、提亮，按「帽檐宽 = 图片宽」归一化。ANCHOR 是帽檐中点在图里的位置（图片宽 = 1）。
+  const HAT_SRC = 'assets/hat/santa-hat.png';
+  const HAT_ANCHOR = { x: 0.632, y: 0.876 };      // 帽檐中点（图片坐标，相对宽 / 高）
+  const HAT_ASPECT = 471 / 708;                    // 图片高宽比
+  const hatImg = new Image();
+  let hatReady = false;
+  hatImg.onload = () => { hatReady = true; S.dirty = true; };
+  hatImg.src = HAT_SRC;
+  // 画帽子：帽檐中点在 (X, Y)，帽檐宽 wpx，旋转 rot。素材画不出来时退回代码画的简笔帽
   function drawHat(g, X, Y, wpx, rot) {
     if (!(wpx > 0.5)) return;
     g.save();
     g.translate(X, Y);
     g.rotate(rot);
+    if (hatReady) {
+      // 额头上的软阴影
+      const sh = g.createRadialGradient(0, 0.06 * wpx, 0.02 * wpx, 0, 0.06 * wpx, 0.5 * wpx);
+      sh.addColorStop(0, 'rgba(0,0,0,.28)'); sh.addColorStop(1, 'rgba(0,0,0,0)');
+      g.fillStyle = sh;
+      g.beginPath(); g.ellipse(0, 0.05 * wpx, 0.5 * wpx, 0.1 * wpx, 0, 0, Math.PI * 2); g.fill();
+      g.drawImage(hatImg, -HAT_ANCHOR.x * wpx, -HAT_ANCHOR.y * wpx * HAT_ASPECT, wpx, wpx * HAT_ASPECT);
+      g.restore();
+      return;
+    }
     g.scale(wpx, wpx);
     g.lineJoin = 'round';
     // 帽檐压在额头上的影子
@@ -225,7 +245,8 @@
     const s = p.w * fit.s, a = -(mir ? -p.rot : p.rot);
     const dx = px - X, dy = py - Y;
     const lx = (dx * Math.cos(a) - dy * Math.sin(a)) / s, ly = (dx * Math.sin(a) + dy * Math.cos(a)) / s;
-    return lx >= -0.62 && lx <= 0.62 && ly >= -1.28 && ly <= 0.16;
+    // 素材的命中范围：帽檐中点往上到帽尖、垂下来的帽尖和绒球也算
+    return lx >= -0.95 && lx <= 0.5 && ly >= -0.62 && ly <= 0.16;
   }
 
   /* ---------- 手势：拖动帽子；双指缩放 + 旋转 ---------- */

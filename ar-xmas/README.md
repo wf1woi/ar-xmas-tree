@@ -258,5 +258,5 @@ python -m http.server 8080
 - 标记追踪：AR.js 3.4.5（MIT）+ Hiro 标记图（AR.js 仓库）。
 - 后期辉光：three.js r128 的 `examples/js/postprocessing`（MIT，`assets/lib/LICENSE-three.txt`）。
 - 界面图标：[Lucide](https://lucide.dev)（ISC，一部分源自 Feather 的 MIT，`assets/lib/LICENSE-lucide.txt`）。
-- 人脸检测：[face-api.js](https://github.com/justadudewhohacks/face-api.js) 0.22.2（MIT，`assets/lib/face/LICENSE.face-api.js`），浏览器包内含 TensorFlow.js 1.x（Apache-2.0，`assets/lib/face/LICENSE-tfjs.txt`、说明见 `assets/lib/face/NOTICE.txt`）；权重为 tiny_face_detector 与 face_landmark_68_tiny（随 face-api.js 发布）。帽子图形为本项目代码绘制。
+- 人脸检测：[face-api.js](https://github.com/justadudewhohacks/face-api.js) 0.22.2（MIT，`assets/lib/face/LICENSE.face-api.js`），浏览器包内含 TensorFlow.js 1.x（Apache-2.0，`assets/lib/face/LICENSE-tfjs.txt`、说明见 `assets/lib/face/NOTICE.txt`）；权重为 tiny_face_detector 与 face_landmark_68_tiny（随 face-api.js 发布）。帽子素材来自 Wikimedia Commons / OpenClipart（Theresa Knott，CC0 公有领域，`assets/hat/`，做了转正、提亮与裁切），加载失败时退回代码绘制的简笔帽。
 - 其余视觉与音频（彩球、双路彩灯、枝头挂饰、糖杖、铃铛、蝴蝶结、冰凌、雪花、礼物盒、光环舞台、雪地灯、路灯、木栅栏、雪橇、姜饼屋、企鹅一家、雪地与树影、环形天幕、林线、极光、流星、弯月、星幕、六角雪花、星尘、烟花、许愿灯、水印、Jingle Bells 铃声与互动音效）全部为本项目程序化生成。
