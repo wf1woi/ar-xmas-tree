@@ -70,6 +70,21 @@ const PROPS = {
   penguins: { label: '企鹅一家', ang: 0.42, d: 1.18, w: 0.3 },
   fence: { label: '木栅栏', ang: 4.27, d: 1.35, w: 0.46 }
 };
+/* 竖屏默认摆位（手机竖屏用）：小景贴着树干两侧摆。绕圈摆只在宽屏下好看：竖屏里树后面的会被树挡住、两侧的会被屏幕裁掉。
+ * u：落点离画面中心多远（单位是光环在画面上的半径，负数在左）；v：落点在光环前沿之下多远（同上，负数在光环后面）；
+ * k：大小（离镜头近会按透视放大，用它收回一些）；
+ * side：这个摆位要画面半边留出几个光环半径（取景据此退远一点，树让出两侧）。
+ * 用户拖过的以拖动为准（S.propDrag），这里的只管没拖过的 */
+const PORTRAIT_PROPS = {
+  house:    { u: -0.95, v: 0.3, k: 0.8, side: 1.45 },   // 左侧：屋子在前，栅栏在屋后
+  fence:    { u: -0.98, v: -0.75, k: 0.6, side: 1.4 },
+  lantern:  { u: -0.5, v: 0.5, k: 0.9, side: 0.9 },      // 雪地灯挨着屋门口
+  penguins: { u: 0.62, v: 0.25, k: 1.0, side: 1.15 },    // 右侧：企鹅站边上，雪橇在前面，路灯在后面
+  sled:     { u: 0.9, v: 0.62, k: 0.72, side: 1.2 },
+  lamp:     { u: 1.22, v: -0.6, k: 1.0, side: 1.35 }
+};
+/* 拖动小景时的感应范围 [半宽, 高]，单位和画法里的 u 一样；小东西给得比画的大一圈，手指好按 */
+const PROP_BOX = { lantern: [0.07, 0.17], lamp: [0.07, 0.52], sled: [0.15, 0.12], house: [0.19, 0.32], penguins: [0.15, 0.19], fence: [0.24, 0.1] };
 const PROP_KEYS = ['lantern', 'lamp', 'sled', 'house', 'penguins', 'fence'];
 const DEFAULT_PROPS = ['lantern'];
 const DECOR_MAX = 40;
@@ -225,7 +240,7 @@ function makeCam(eye, target, fovY, W, Hh, offY) {
   const focal = (Hh / 2) / Math.tan(fovY / 2);
   const cx = W / 2, cy = Hh / 2 + (offY || 0);
   return {
-    eye: eye, focal: focal, yaw: Math.atan2(eye[0] - target[0], eye[2] - target[2]),
+    eye: eye, focal: focal, yaw: Math.atan2(eye[0] - target[0], eye[2] - target[2]), cx: cx, cy: cy,
     proj: function (x, y, z) {
       const vx = x - eye[0], vy = y - eye[1], vz = z - eye[2];
       const xc = vx * r[0] + vy * r[1] + vz * r[2];
@@ -235,7 +250,16 @@ function makeCam(eye, target, fovY, W, Hh, offY) {
       const s = focal / zc;
       return { x: cx + xc * s, y: cy - yc * s, z: zc, s: s };
     },
-    proj3: function (p) { return this.proj(p[0], p[1], p[2]); }
+    proj3: function (p) { return this.proj(p[0], p[1], p[2]); },
+    // 画面上的一个点落在雪地的什么地方：从相机过这个点发一条线，和地面（y = 0）的交点。
+    // 线是平的、朝上的，或者交点在相机身后，都返回 null
+    ground: function (xPx, yPx) {
+      const dx = (xPx - cx) / focal, dy = -(yPx - cy) / focal;
+      const gx = dx * r[0] + dy * u[0] + f[0], gy = dx * r[1] + dy * u[1] + f[1], gz = dx * r[2] + dy * u[2] + f[2];
+      if (gy >= -1e-6) return null;
+      const t = -eye[1] / gy;
+      return t > 0 ? { x: eye[0] + gx * t, z: eye[2] + gz * t } : null;
+    }
   };
 }
 
@@ -290,6 +314,11 @@ function create() {
     decorMode: false,
     decorType: 'ballRed',
     props: DEFAULT_PROPS.slice(),  // 树周围摆了哪些小景（PROPS 的键）
+    propDrag: {},           // 用户拖过的小景位置 { key: { x, z（单位：光环半径）, k } }，没拖的用默认摆位
+    propPos: null,          // 这一帧每个小景的落点（地面坐标）
+    propPosKey: '',         // 上次算落点时的条件，变了才重算
+    propRects: [],          // 上一帧小景在画面上的感应框
+    propGrab: null,         // 拖动时手指和小景落点的偏移（按住哪儿就从哪儿挪，不跳到指尖下）
     hits: null,             // 上一帧的命中信息
     cam: null
   };
@@ -373,6 +402,51 @@ function create() {
     (Array.isArray(list) ? list : []).forEach(function (k) { if (PROPS[k] && S.props.indexOf(k) < 0) S.props.push(k); });
   };
   api.getProps = function () { return S.props.slice(); };
+  /* 拖动摆放：propAt 看手指是不是按在小景上；dragProp 把它挪到手指指着的雪地上。
+   * 位置记在 S.propDrag（光环半径为单位），页面存起来、下次用 setPropDrag 传回来；resetPropDrag 清掉、回到默认摆位 */
+  api.setPropDrag = function (obj) {
+    S.propDrag = {};
+    if (!obj || typeof obj !== 'object') return;
+    Object.keys(obj).forEach(function (k) {
+      const v = obj[k];
+      if (PROPS[k] && v && isFinite(v.x) && isFinite(v.z)) S.propDrag[k] = { x: v.x, z: v.z, k: isFinite(v.k) && v.k > 0 ? v.k : 1 };
+    });
+  };
+  api.propDragged = function () {
+    const out = {};
+    Object.keys(S.propDrag).forEach(function (k) { const v = S.propDrag[k]; out[k] = { x: Math.round(v.x * 1000) / 1000, z: Math.round(v.z * 1000) / 1000, k: v.k || 1 }; });
+    return out;
+  };
+  api.resetPropDrag = function () { const n = Object.keys(S.propDrag).length; S.propDrag = {}; return n; };
+  api.propAt = function (x, y) {
+    let best = null;
+    const rs = S.propRects || [];
+    for (let i = 0; i < rs.length; i++) {
+      const a = rs[i];      // 几个叠在一起时取最靠前的那个
+      if (Math.abs(x - a.x) <= a.hw + 8 && y >= a.y - a.h - 8 && y <= a.y + 10 && (!best || a.z > best.z)) best = a;
+    }
+    return best ? best.key : null;
+  };
+  // 按在小景上时先记下它的落点和手指在画面上的偏移：拖动时保持这个偏移，小景跟手走、不跳到指尖下。
+  // （偏移按画面算而不是按雪地算：镜头压得低，画面上差几十像素在雪地上就是很远的纵深）
+  api.grabProp = function (key, x, y) {
+    const cur = S.propPos && S.propPos[key], q = cur && S.cam ? S.cam.proj(cur.x, 0, cur.z) : null;
+    S.propGrab = q ? { dx: q.x - x, dy: q.y - y } : { dx: 0, dy: 0 };
+  };
+  // 把小景挪到手指指着的雪地上。拖不进光环里（会被树挡住），也拖不出雪地
+  api.dragProp = function (key, x, y) {
+    const off = S.propGrab || { dx: 0, dy: 0 };
+    const g = PROPS[key] && S.cam ? S.cam.ground(x + off.dx, y + off.dy) : null;
+    if (!g) return false;
+    let px = g.x, pz = g.z;
+    const rr = Math.hypot(px, pz), lo = RING_R * 1.05, hi = RING_R * 4.2;
+    if (rr < lo || rr > hi) { const kk = clamp(rr, lo, hi) / (rr || 1); px *= kk; pz *= kk; }
+    const cur = S.propPos && S.propPos[key];
+    const k = cur ? (cur.k || 1) : 1;
+    S.propDrag[key] = { x: px / RING_R, z: pz / RING_R, k: k };
+    if (cur) { cur.x = px; cur.z = pz; }
+    return true;
+  };
   api.setQuality = function (q) {
     S.quality = q === 'low' ? 'low' : 'high';
     initSnow(S.quality === 'low' ? 30 : 60);
@@ -854,11 +928,36 @@ function create() {
     PROP_DRAW[it.key](ctx, u);
     ctx.restore();
   }
-  // 小景摆得比光环远时，取景半径跟着放大一点，画面就不会被小景顶出去
+  // 宽屏：小景摆得比光环远时，取景半径跟着放大一点，画面就不会被小景顶出去（拖过的不管，拖到哪儿是用户自己的事）
   function propFrameExtra() {
     let d = 0;
-    for (let i = 0; i < S.props.length; i++) { const p = PROPS[S.props[i]]; if (p) d = Math.max(d, p.d); }
+    for (let i = 0; i < S.props.length; i++) { const key = S.props[i], p = PROPS[key]; if (p && !S.propDrag[key]) d = Math.max(d, p.d); }
     return d > 1.1 ? (d - 1) * RING_R * 0.6 : 0;
+  }
+  function isPortraitView(W, Hh) { return Hh > W * 1.15; }
+  // 竖屏：按默认摆位里最靠外的那一个，让画面两侧留出位置（拖过的同样不管）
+  function portraitExtra() {
+    let side = 1;
+    for (let i = 0; i < S.props.length; i++) { const s = PORTRAIT_PROPS[S.props[i]]; if (s && !S.propDrag[S.props[i]]) side = Math.max(side, s.side); }
+    return (side - 1) * RING_R;
+  }
+  // 每个小景的落点（地面坐标）。拖过的用拖到的位置；没拖过的宽屏按绕圈的位置、竖屏按默认摆位。
+  // 竖屏的摆位是按画面定的，所以拿「正面、不缩放」的取景（cam0）把它落到雪地上
+  function layoutProps(cam0, portrait) {
+    const out = {};
+    const c0 = cam0.proj(0, 0, 0), front = cam0.proj(0, 0, RING_R);
+    const r = c0 ? RING_R * c0.s : 0;        // 光环在画面上的半径
+    for (let i = 0; i < S.props.length; i++) {
+      const key = S.props[i], p = PROPS[key];
+      if (!p) continue;
+      const dg = S.propDrag[key];
+      if (dg) { out[key] = { x: dg.x * RING_R, z: dg.z * RING_R, k: dg.k || 1 }; continue; }
+      const s = portrait ? PORTRAIT_PROPS[key] : null;
+      if (!s || !c0 || !front) { out[key] = { x: Math.cos(p.ang) * p.d * RING_R, z: Math.sin(p.ang) * p.d * RING_R, k: 1 }; continue; }
+      const g = cam0.ground(cam0.cx + s.u * r, front.y + s.v * r);
+      if (g) out[key] = { x: g.x, z: g.z, k: s.k || 1 };
+    }
+    return out;
   }
 
   /* 树线缓存：把一条树线画进一小条首尾能循环的离屏图，每帧只贴一两次。
@@ -1022,7 +1121,9 @@ function create() {
     const A = isAR ? S.anchor : { x: 0, y: 0, z: 0, rotY: 0, scale: 1 };
     const bs = isAR ? S.baseScale : 1;
     const inset = S.inset || NO_INSET;
-    const fit = fitCamera(W, Hh, fovY, bs, inset.top || 0, inset.bottom || 0, isAR ? 0 : propFrameExtra());
+    // 小景：竖屏（手机）贴着树干两侧摆，取景给两侧让一点位；宽屏绕圈摆，取景放大一圈
+    const portrait = !isAR && isPortraitView(W, Hh);
+    const fit = fitCamera(W, Hh, fovY, bs, inset.top || 0, inset.bottom || 0, isAR ? 0 : (portrait ? portraitExtra() : propFrameExtra()));
     const d = fit.d / clamp(S.orbit.zoom, 0.6, 2.0);
     const yaw = S.orbit.yaw, elev = ELEV + S.orbit.pitch;
     const target = [0, 0.5 * bs, 0];
@@ -1030,6 +1131,17 @@ function create() {
     const cam = makeCam(eye, target, fovY, W, Hh, fit.offY);
     S.cam = cam;
     S.dist = d;              // 相机到树心的距离（页面换算拖动像素用）
+    // 小景落点：按「正面、不缩放」的取景算（跟当前转到的角度无关），这样转动镜头时小景是钉在雪地上的，
+    // 不会跟着镜头在屏幕上滑。画面尺寸、留白、开了哪些小景、哪些拖过变了才重算
+    if (!isAR && S.props.length) {
+      const pk = [W, Hh, inset.top || 0, inset.bottom || 0, portrait ? 1 : 0, S.props.join(','), Object.keys(S.propDrag).join(',')].join('|');
+      if (pk !== S.propPosKey) {
+        S.propPosKey = pk;
+        const e0 = [0, target[1] + Math.sin(ELEV) * fit.d, Math.cos(ELEV) * fit.d];
+        S.propPos = layoutProps(makeCam(e0, target, fovY, W, Hh, fit.offY), portrait);
+      }
+    } else { S.propPos = null; S.propPosKey = ''; }
+    S.propRects = [];
 
     /* ---------- 背景（仅舞台模式；静态部分走缓存层，俯仰时整层平移） ---------- */
     if (!isAR) {
@@ -1158,10 +1270,12 @@ function create() {
     // 场景小景：贴着雪地的「纸片」，按落点深度参与排序，转到树后面就被树挡住
     if (!isAR) {
       for (let i = 0; i < S.props.length; i++) {
-        const key = S.props[i], p = PROPS[key];
-        const q = cam.proj(Math.cos(p.ang) * p.d * RING_R, 0, Math.sin(p.ang) * p.d * RING_R);
+        const key = S.props[i], p = PROPS[key], pp = (S.propPos && S.propPos[key]) || { x: Math.cos(p.ang) * p.d * RING_R, z: Math.sin(p.ang) * p.d * RING_R };
+        const q = cam.proj(pp.x, 0, pp.z);
         if (!q) continue;
-        items.push({ kind: 'prop', key: key, q: q, z: q.z + 0.02, s: sc * q.s });
+        const u = sc * q.s * (pp.k || 1), box = PROP_BOX[key];
+        items.push({ kind: 'prop', key: key, q: q, z: q.z + 0.02, s: u });
+        if (box) S.propRects.push({ key: key, x: q.x, y: q.y, hw: box[0] * u, h: box[1] * u, z: q.z });   // 拖动摆放的感应框
       }
     }
     // 远 → 近

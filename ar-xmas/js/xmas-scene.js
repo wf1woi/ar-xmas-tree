@@ -104,6 +104,34 @@
   };
   const PROP_KEYS = ['snowman', 'reindeer', 'gnome', 'nutcracker', 'presents', 'wreath', 'bells', 'ball', 'lantern', 'lamp', 'fence', 'sled', 'house', 'penguins'];
 
+  /* 竖屏默认摆位（手机竖屏用）：好物贴着树干两侧摆。绕圈摆只在宽屏下好看：竖屏里树后面的会被树挡住、两侧的会被屏幕裁掉。
+   * u：落点离画面中心多远（单位是光环在画面上的半径，负数在左）；v：落点在光环前沿之下多远（同上，负数在光环后面）；
+   * k：大小（离镜头近会按透视放大，用它收回一些）；
+   * side：这个摆位要画面半边留出几个光环半径（取景据此退远一点，树让出两侧）。
+   * 用户拖过的以拖动为准（propDrag），这里的只管没拖过的 */
+  /* 单位：r = 光环在画面上的半径。u：离画面中心多远（负数在左）；v：在光环前沿之下多远（负数在光环后面）。
+   * 模型偏大的（屋子 / 企鹅 / 胡桃夹子）用 k 收一收。左边：栅栏最后，屋子贴着树，胡桃夹子在屋子前，企鹅和雪地灯在树根这头；
+   * 右边：路灯最后，驯鹿贴着树，花环在驯鹿外侧，小矮人和雪橇在前面，雪人靠树根 */
+  /* 单位：r = 光环在画面上的半径。u：离画面中心多远（负数在左）；v：在光环前沿之下多远（负数在光环后面）。
+   * 模型偏大的（屋子 / 企鹅 / 胡桃夹子）用 k 收一收。左边：栅栏最后，屋子贴着树，胡桃夹子在屋子前，企鹅和雪地灯在树根这头；
+   * 右边：路灯最后，驯鹿贴着树，花环在驯鹿外侧，小矮人和雪橇在前面，雪人靠树根 */
+  const PORTRAIT_PROPS = {
+    fence:      { u: -1.18, v: -0.72, k: 0.85, side: 1.6 },
+    house:      { u: -1.02, v: 0.0, k: 0.62, side: 1.6 },
+    nutcracker: { u: -1.26, v: 0.6, k: 0.62, side: 1.62 },
+    lantern:    { u: -0.42, v: 0.42, k: 0.9, side: 0.9 },
+    penguins:   { u: -0.72, v: 0.72, k: 0.68, side: 1.25 },
+    ball:       { u: -0.12, v: 0.4, k: 0.7, side: 0.8 },
+    lamp:       { u: 1.25, v: -0.6, side: 1.5 },
+    reindeer:   { u: 0.86, v: -0.12, k: 0.7, side: 1.35 },
+    wreath:     { u: 1.26, v: 0.08, k: 0.72, side: 1.65 },
+    gnome:      { u: 1.26, v: 0.62, k: 0.72, side: 1.62 },
+    sled:       { u: 0.98, v: 0.84, k: 0.8, side: 1.4 },
+    snowman:    { u: 0.62, v: 0.36, k: 0.72, side: 1.1 },
+    presents:   { u: 0.26, v: 0.7, k: 0.7, side: 0.9 },
+    bells:      { u: 0.64, v: 0.9, k: 0.75, side: 1.0 }
+  };
+
   /* ---------- 自己挂的装饰 ---------- */
   const DECOR = {
     ballRed:  { label: '红球' }, ballGold: { label: '金球' }, ballIce: { label: '冰蓝球' },
@@ -1771,6 +1799,7 @@
 
     /* ---------- 场景好物（可多选 GLB 道具） ---------- */
     const propCache = {}, propObjs = {};
+    const propDrag = {};            // 用户拖过的好物位置 { id: { x, z（单位：光环半径）, k } }，没拖的用默认摆位
     let propWanted = [];
 
     function loadProp(id) {
@@ -1807,6 +1836,7 @@
       wrap.userData.radius = radius;
       propRoot.add(wrap);
       propObjs[id] = wrap;
+      if (propDrag[id]) setPropPose(id, dragPose(id));
     }
 
     function syncProps(ids) {
@@ -1830,15 +1860,124 @@
     world.setProps = syncProps;
     world.getProps = function () { return propWanted.slice(); };
 
-    /* 取景半径：光环外沿与所有场景好物的包围半径取最大，页面按它算相机距离，窄屏也不裁切 */
-    world.frameRadius = function () {
-      let R = spec.ringR * 1.06;
+    /* ---------- 好物的落点 ----------
+     * 没拖过的：宽屏按 PROPS 里的绕圈位置；竖屏按默认摆位贴着树干两侧（画面上的落点由页面用正面取景换算到雪地上，见 layoutProps）。
+     * 拖过的：按拖到的位置（propDrag）。 */
+    function circlePose(id) {
+      const def = PROPS[id], d = (def.d || 1.0) * spec.ringR;
+      return { x: Math.cos(def.ang) * d, z: Math.sin(def.ang) * d, k: 1 };
+    }
+    function dragPose(id) {
+      const dg = propDrag[id];
+      return dg ? { x: dg.x * spec.ringR, z: dg.z * spec.ringR, k: dg.k || 1 } : circlePose(id);
+    }
+    // 把一个好物摆到雪地上的某个点：k 是大小；朝向略转向树心，栅栏这类沿圆周摆的自己定
+    function setPropPose(id, p) {
+      const w = propObjs[id];
+      if (!w) return;
+      const def = PROPS[id], k = p.k || 1;
+      w.position.set(p.x, 0.004, p.z);
+      w.rotation.y = def.rotY ? def.rotY(Math.atan2(p.z, p.x)) : U.clamp(-p.x / (spec.ringR * 1.7), -0.5, 0.5);
+      w.scale.setScalar(k);
+      w.userData.baseScale = k; w.userData.baseRotY = w.rotation.y;
+    }
+
+    /* 取景半径，页面按它算相机距离，窄屏也不裁切。
+     * 宽屏：光环外沿与所有好物的包围半径取最大。
+     * 竖屏：光环 + 两侧给默认摆位留的位——好物贴着树干两侧摆，不按它们的远近算（那样镜头会拉得很远、树变得很小）。
+     * 拖过的不管：拖到哪儿是用户自己的事 */
+    world.frameRadius = function (portrait) {
+      const R0 = spec.ringR * 1.06;
+      if (portrait) {
+        let side = 1;
+        propWanted.forEach(function (k) { const s = PORTRAIT_PROPS[k]; if (s && !propDrag[k]) side = Math.max(side, s.side); });
+        return R0 + (side - 1) * spec.ringR;
+      }
+      let R = R0;
       Object.keys(propObjs).forEach(function (k) {
+        if (propDrag[k]) return;
         const w = propObjs[k];
         const d = Math.hypot(w.position.x, w.position.z);
-        R = Math.max(R, d + (w.userData.radius || 0) * 0.92);
+        R = Math.max(R, d + (w.userData.radius || 0) * (w.userData.baseScale || 1) * 0.92);
       });
       return R;
+    };
+
+    // 画面上的一个点（归一化坐标）落在雪地的什么地方（anchor 本地坐标）；视线是平的或朝上的返回 null
+    function screenToGround(cam, nx, ny, inv) {
+      return rayFromScreen(nx, ny, cam).ray.clone().applyMatrix4(inv).intersectPlane(_groundPlane, new THREE.Vector3());
+    }
+    /* 摆放所有好物。cam：页面按「正面、不缩放」取景时的相机（算完取景留下的就是），竖屏的默认摆位靠它落到雪地上；
+     * portrait：是不是竖屏。转镜头不会重摆——好物是钉在雪地上的 */
+    const _pp = new THREE.Vector3(), _pinv = new THREE.Matrix4();
+    // cam 传 null（AR 页恢复默认摆放时）：只按拖过的位置 / 绕圈位置重摆，不算竖屏的默认摆位
+    world.layoutProps = function (cam, portrait) {
+      let vw = 0, vh = 0, c0 = { x: 0, y: 0 }, fr = { x: 0, y: 0 }, r = 0;
+      if (cam) {
+        state.portrait = !!portrait;
+        anchor.updateMatrixWorld(true);
+        _pinv.copy(anchor.matrixWorld).invert();
+        const el = renderer && renderer.domElement;
+        vw = (el && el.clientWidth) || global.innerWidth || 400; vh = (el && el.clientHeight) || global.innerHeight || 800;
+        const toPx = function (lx, lz) {
+          _pp.set(lx, 0, lz).applyMatrix4(anchor.matrixWorld).project(cam);
+          return { x: (_pp.x + 1) / 2 * vw, y: (1 - _pp.y) / 2 * vh };
+        };
+        c0 = toPx(0, 0); fr = toPx(0, spec.ringR);
+        r = Math.abs(toPx(spec.ringR, 0).x - c0.x);     // 光环在画面上的半径
+      }
+      Object.keys(propObjs).forEach(function (id) {
+        if (propDrag[id]) { setPropPose(id, dragPose(id)); return; }
+        const s = cam && portrait && PORTRAIT_PROPS[id];
+        if (!s || !r) { setPropPose(id, circlePose(id)); return; }
+        // u：离画面中心多远（单位：光环半径）；v：在光环前沿之下多远（同上）
+        const g = screenToGround(cam, ((c0.x + s.u * r) / vw) * 2 - 1, 1 - ((fr.y + s.v * r) / vh) * 2, _pinv);
+        if (g) setPropPose(id, { x: g.x, z: g.z, k: s.k || 1 }); else setPropPose(id, circlePose(id));
+      });
+    };
+    /* 拖动摆放：位置记在 propDrag（光环半径为单位），页面存起来、下次用 setPropDrag 传回来 */
+    world.setPropDrag = function (obj) {
+      Object.keys(propDrag).forEach(function (k) { delete propDrag[k]; });
+      if (!obj || typeof obj !== 'object') return;
+      Object.keys(obj).forEach(function (k) {
+        const v = obj[k];
+        if (PROPS[k] && v && isFinite(v.x) && isFinite(v.z)) propDrag[k] = { x: v.x, z: v.z, k: isFinite(v.k) && v.k > 0 ? v.k : 1 };
+      });
+    };
+    world.getPropDrag = function () {
+      const out = {};
+      Object.keys(propDrag).forEach(function (k) { const v = propDrag[k]; out[k] = { x: Math.round(v.x * 1000) / 1000, z: Math.round(v.z * 1000) / 1000, k: v.k || 1 }; });
+      return out;
+    };
+    world.resetPropDrag = function () { const n = Object.keys(propDrag).length; Object.keys(propDrag).forEach(function (k) { delete propDrag[k]; }); return n; };
+    // 按住的是不是好物：是就返回好物 id（拾取复用 world.pick）
+    world.propAt = function (nx, ny, cam) {
+      const hit = world.pick(nx, ny, cam);
+      return hit.kind === 'prop' && hit.owner ? hit.owner.userData.propId : null;
+    };
+    // 好物落点在画面上的位置（像素），拖动时用它保持「按住哪儿就从哪儿挪」
+    world.propScreenPos = function (id, cam) {
+      const w = propObjs[id], el = renderer && renderer.domElement;
+      if (!w || !el) return null;
+      w.getWorldPosition(_v1).project(cam || camera);
+      return { x: (_v1.x + 1) / 2 * el.clientWidth, y: (1 - _v1.y) / 2 * el.clientHeight };
+    };
+    // 画面上的一个点对应雪地上的点（anchor 本地坐标）
+    world.groundAt = function (nx, ny, cam) {
+      anchor.updateMatrixWorld(true);
+      _pinv.copy(anchor.matrixWorld).invert();
+      return screenToGround(cam || camera, nx, ny, _pinv);
+    };
+    // 把好物挪到雪地上的某个点（anchor 本地坐标）。拖不进光环里（会被树挡住），也拖不出雪地
+    world.dragProp = function (id, p) {
+      if (!PROPS[id] || !p) return false;
+      let x = p.x, z = p.z;
+      const rr = Math.hypot(x, z), lo = spec.ringR * 1.05, hi = spec.ringR * 4.2;
+      if (rr < lo || rr > hi) { const kk = U.clamp(rr, lo, hi) / (rr || 1); x *= kk; z *= kk; }
+      const k = propObjs[id] ? (propObjs[id].userData.baseScale || 1) : 1;
+      propDrag[id] = { x: x / spec.ringR, z: z / spec.ringR, k: k };
+      setPropPose(id, { x: x, z: z, k: k });
+      return true;
     };
 
     function animPops(root, dt, strength, hop) {
@@ -1994,7 +2133,7 @@
       for (let i = 0; i < lanterns.length; i++) if (lanterns[i].active) lit++;
       for (let i = 0; i < rockets.length; i++) if (rockets[i].active) fly++;
       for (let i = 0; i < bursts.length; i++) if (bursts[i].active) liveBurst++;
-      return { lanTerns: lit, rockets: fly, bursts: liveBurst, props: Object.keys(propObjs), wob: fx.wob, gust: fx.gust, show: fx.show, flash: fx.flash, combo: fx.combo, decor: decorList.length };
+      return { lanTerns: lit, rockets: fly, bursts: liveBurst, props: Object.keys(propObjs), propDrag: Object.keys(propDrag), portrait: !!state.portrait, wob: fx.wob, gust: fx.gust, show: fx.show, flash: fx.flash, combo: fx.combo, decor: decorList.length };
     };
 
     function buildRockets() {

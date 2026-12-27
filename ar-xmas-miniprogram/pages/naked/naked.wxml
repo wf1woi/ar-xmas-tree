@@ -102,11 +102,15 @@
       </view>
 
       <view class="sec">
-        <view class="sec-label"><b>场景小景</b>摆在树周围的雪地上，可多选</view>
+        <view class="sec-label"><b>场景小景</b>贴着树两边摆，可多选</view>
         <view class="chips">
           <view class="chip {{item.on ? 'on' : ''}}" wx:for="{{propList}}" wx:key="key" hover-class="chip-hover" data-key="{{item.key}}" bindtap="onPropToggle">
             <text>{{item.label}}</text>
           </view>
+        </view>
+        <view class="row">
+          <view class="row-label">自己摆放<text class="row-sub">在场景里按住小景拖到想放的位置</text></view>
+          <view class="row-action" hover-class="dock-btn-hover" bindtap="onPropsReset">恢复默认</view>
         </view>
       </view>
 

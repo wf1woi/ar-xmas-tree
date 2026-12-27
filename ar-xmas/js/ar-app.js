@@ -74,6 +74,7 @@
 
   const world = XmasScene.create({ mode: 'ar', camera: camera, renderer: renderer, autoRotate: false, snow: !!prefs.snow, theme: prefs.theme, tree: prefs.tree, props: prefs.props || undefined });
   world.anchor.position.set(0, 0, 0);
+  { const pd = U.prefs.get('propPos', null); if (pd && typeof pd === 'object') world.setPropDrag(pd); }     // 上次拖动摆放好物的位置（和裸眼 3D 页共用）
 
   const view = { rect: null, canvasRect: null };
 
@@ -470,6 +471,25 @@
   /* ---------- 手势：手动摆放 / 轻点互动 / 长按许愿灯 / 双击复位 ---------- */
   const pointers = new Map();
   let gesture = null;
+  /* 拖动摆放好物：和裸眼 3D 页同一套（world.propAt / groundAt / dragProp，位置存在同一份偏好里）。
+   * dragKey 是按住的那个好物，grabOff 是按下时它和手指在画面上的偏移（按住哪儿就从哪儿挪） */
+  let dragKey = null, dragMoved = false, grabOff = { dx: 0, dy: 0 };
+  const camNow = function () { return state.tracked ? camera : manualCam; };
+  function ndcAt(cx, cy) {
+    const C = view.canvasRect || { x: 0, y: 0, w: window.innerWidth, h: window.innerHeight };
+    return { nx: ((cx - C.x) / C.w) * 2 - 1, ny: -((cy - C.y) / C.h) * 2 + 1 };
+  }
+  function propGrabOffset(id, cx, cy) {
+    const sp = world.propScreenPos(id, camNow()), C = view.canvasRect || { x: 0, y: 0 };
+    return sp ? { dx: C.x + sp.x - cx, dy: C.y + sp.y - cy } : { dx: 0, dy: 0 };
+  }
+  function savePropDrag(feedback) {
+    const d = world.getPropDrag ? world.getPropDrag() : {};
+    prefs.propPos = d; U.prefs.set('propPos', d);
+    if (!feedback) return;
+    U.haptic('place');
+    if (!prefs.propTip) { prefs.propTip = true; U.prefs.set('propTip', true); U.toast('摆放已记住 · 在「更多」里可以恢复默认', 2200); }
+  }
   let tap = null;
   let lastTap = null;
   let lastPointerAt = 0;
@@ -578,13 +598,20 @@
     try { arStage.setPointerCapture(e.pointerId); } catch (err) { /* ignore */ }
     if (pointers.size === 1) {
       tap = { x: e.clientX, y: e.clientY, t: performance.now(), id: e.pointerId, moved: false, used: false };
-      startPress(tap);
+      // 按在好物上：这一下是拖动摆放（挪过 10px 才算拖），不挪整个场景、不出长按环；没挪动就松手照常算轻点
+      const n0 = ndcAt(e.clientX, e.clientY);
+      dragKey = !world.isDecorMode() && world.propAt ? world.propAt(n0.nx, n0.ny, camNow()) : null;
+      if (dragKey) { dragMoved = false; grabOff = propGrabOffset(dragKey, e.clientX, e.clientY); } else startPress(tap);
     } else {
       cancelPress();
+      // 第二根手指落下是在缩放，拖动到此为止：已经挪过的位置照样记下来，好物留在原地
+      if (dragKey && dragMoved) savePropDrag(false);
+      dragKey = null; dragMoved = false;
       if (tap) tap.moved = true;
     }
     if (state.tracked) { gesture = null; return; }   // 已锁定标记卡时不参与手动摆放
     if (!state.userDragged) { state.userDragged = true; centerTip.classList.add('hide'); }
+    if (dragKey) { gesture = null; return; }         // 拖的是好物，不是整个场景
     startGesture();
   }
   function onMove(e) {
@@ -596,6 +623,17 @@
     const dtm = Math.max(8, nowM - p.tm);
     const spd = Math.hypot(e.clientX - p.x, e.clientY - p.y) / dtm;
     p.tm = nowM;
+    // 拖着好物：只挪好物，场景不动
+    if (dragKey && tap && tap.id === e.pointerId) {
+      p.x = e.clientX; p.y = e.clientY;
+      if (!dragMoved && Math.hypot(e.clientX - tap.x, e.clientY - tap.y) > 10) { dragMoved = true; U.haptic('tap'); }
+      if (dragMoved) {
+        const n1 = ndcAt(e.clientX + grabOff.dx, e.clientY + grabOff.dy);
+        const g = world.groundAt(n1.nx, n1.ny, camNow());
+        if (g) world.dragProp(dragKey, g);
+      }
+      return;
+    }
     if (tap && tap.id === e.pointerId && Math.hypot(e.clientX - tap.x, e.clientY - tap.y) > 10) { tap.moved = true; cancelPress(); }
     if (pointers.size === 1 && pointers.has(e.pointerId)) tryGust(spd);
     p.x = e.clientX; p.y = e.clientY;
@@ -622,6 +660,12 @@
     if (!pointers.has(e.pointerId)) return;
     const t = tap;
     pointers.delete(e.pointerId);
+    // 拖完好物：记下位置，这一次不算点按（没挪动的往下走，照常当轻点）
+    if (dragKey && t && t.id === e.pointerId) {
+      const moved = dragMoved;
+      dragKey = null; dragMoved = false;
+      if (moved) { cancelPress(); tap = null; lastTap = null; savePropDrag(true); gesture = null; return; }
+    }
     const isTap = !!(t && t.id === e.pointerId && !t.moved && !t.used && e.type === 'pointerup'
       && performance.now() - t.t < 380 && pointers.size === 0);
     if (t && t.id === e.pointerId) { cancelPress(); tap = null; }
@@ -945,8 +989,19 @@
       world.setProps(ordered);
       prefs.props = ordered; U.prefs.set('props', ordered);
       syncPropChips();
+      if (i < 0 && ordered.length && !prefs.propTip) { prefs.propTip = true; U.prefs.set('propTip', true); U.toast('关掉面板后，按住好物拖动可以自己摆放', 2200); }
     });
     propList.appendChild(b);
+  });
+
+  // 好物拖乱了自己摆：清掉拖过的位置，回到默认摆位
+  const btnPropReset = $('#btnPropReset');
+  if (btnPropReset) btnPropReset.addEventListener('click', function () {
+    U.haptic('toggle');
+    const n = world.resetPropDrag ? world.resetPropDrag() : 0;
+    prefs.propPos = {}; U.prefs.set('propPos', {});
+    if (world.layoutProps) world.layoutProps(null, false);
+    U.toast(n ? '好物已恢复默认摆放' : '好物已经是默认摆放', 1400);
   });
 
   /* ---------- 自己挂装饰 ---------- */

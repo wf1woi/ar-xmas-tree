@@ -1,5 +1,6 @@
 /* pages/naked/naked.js — 裸眼 3D 舞台（Canvas 2D 软件渲染 + 陀螺仪 / 手势视差 + 拍照分享）
- * 手势：单指拖动环视、双指缩放、轻点互动、长按放许愿灯、横向甩动让树转起来、双击复位、摇一摇下雪暴。 */
+ * 手势：单指拖动环视、双指缩放、轻点互动、长按放许愿灯、横向甩动让树转起来、双击复位、摇一摇下雪暴；
+ * 按住场景小景拖动可以自己摆放（位置会记住，在「更多」里能恢复默认）。 */
 const StageLib = require('../../utils/stage.js');
 const Sparks = require('../../utils/sparks.js');
 const kit = require('../../utils/kit.js');
@@ -147,6 +148,7 @@ Page({
       } catch (e) { /* 没有离屏画布就每帧直接画 */ }
       stage.setDecor(kit.storage.get('xmas.decor', []));
       stage.setProps(this.props);
+      stage.setPropDrag(this.prefs.propPos);     // 上次拖动摆放小景的位置
       stage.popIn();
 
       // baseYaw / basePitch 是手指停下的朝向；空闲摆动和陀螺仪都叠在它上面，不会把镜头拉回正面
@@ -252,8 +254,12 @@ Page({
     if (ts.length === 1) {
       const now = Date.now();
       const x = ts[0].clientX, y = ts[0].clientY;
+      // 按在小景上：这一下是拖动摆放（挪过 10px 才算拖），不转镜头、不出长按环
+      this._dragKey = this.stage && this.stage.propAt ? this.stage.propAt(x, y) : null;
+      this._dragMoved = false;
+      this._moveAcc = 0;
       // 只有「双击空白处」才复位：连点地面 / 树枝 / 星星是在连着互动、连着挂装饰，不复位
-      const onBlank = this._lastTapBlank && Math.hypot(x - this._lastTapX, y - this._lastTapY) < 32;
+      const onBlank = this._lastTapBlank && !this._dragKey && Math.hypot(x - this._lastTapX, y - this._lastTapY) < 32;
       if (this._lastTap && now - this._lastTap < 300 && !this._tapMoved && onBlank) {
         this._lastTap = 0;
         this._lastTapBlank = false;
@@ -268,10 +274,14 @@ Page({
         this._moveAcc = 0;
         this._downX = x; this._downY = y; this._downT = now; this._downMoved = false;
         this._vx = 0; this._lastMoveX = x; this._lastMoveT = now;
-        this.startPress(x, y);
+        if (this._dragKey) this.stage.grabProp(this._dragKey, x, y);
+        else this.startPress(x, y);
       }
       this._tx = x; this._ty = y;
     } else if (ts.length >= 2) {
+      // 第二根手指落下是在缩放，拖动到此为止：已经挪过的位置照样记下来，小景留在原地
+      if (this._dragKey && this._dragMoved) this.savePref('propPos', this.stage.propDragged());
+      this._dragKey = null; this._dragMoved = false;
       this._tapMoved = true;
       this._downMoved = true;
       this.cancelPress();
@@ -288,6 +298,13 @@ Page({
       const x = ts[0].clientX, y = ts[0].clientY;
       const dx = x - this._tx, dy = y - this._ty;
       this._moveAcc = (this._moveAcc || 0) + Math.abs(dx) + Math.abs(dy);
+      if (this._dragKey) {
+        // 按在小景上：只挪小景，镜头不动
+        if (!this._dragMoved && this._moveAcc > 10) { this._dragMoved = true; this._tapMoved = true; this._downMoved = true; kit.haptic(this, 'tap'); }
+        if (this._dragMoved) this.stage.dragProp(this._dragKey, x, y);
+        this._tx = x; this._ty = y; this._vx = 0; this._lastMoveT = Date.now();
+        return;
+      }
       if (this._moveAcc > 10) { this._tapMoved = true; this._downMoved = true; this.cancelPress(); }
       // 水平不受限，可以绕着树转一整圈；角度收回 ±π 里，免得越转越大
       v.baseYaw -= dx * 0.0052;
@@ -317,6 +334,17 @@ Page({
     this._tx = undefined; this._ty = undefined;
     this.cancelPress();
     const now = Date.now();
+    // 拖完小景：记下位置，这一次不算点按（没挪动的照常当轻点）
+    if (this._dragKey && this._dragMoved) {
+      this._dragKey = null; this._dragMoved = false;
+      this._lastTap = 0; this._lastTapBlank = false;
+      this._downT = 0;
+      this.savePref('propPos', this.stage.propDragged());
+      kit.haptic(this, 'place');
+      if (!this.prefs.propPosHint) { this.savePref('propPosHint', true); kit.toast(this, '摆放已记住 · 在「更多」里可以恢复默认', 2200); }
+      return;
+    }
+    this._dragKey = null;
     if (!this._downMoved && this._downT && now - this._downT < 380) {
       this.onTap(this._downX, this._downY);
       // 这一下点在空白处、且不在挂装饰，下一下才算「双击空白」
@@ -495,6 +523,16 @@ Page({
     this.savePref('props', this.props);
     this.setData({ propList: propChips(this.props) });
     kit.haptic(this, 'toggle');
+    // 第一次打开小景：提一句可以拖动摆放
+    if (i < 0 && !this.prefs.propTip) { this.savePref('propTip', true); kit.toast(this, '关掉面板后，按住小景拖动可以自己摆放', 2200); }
+  },
+  // 小景拖乱了自己摆：清掉拖过的位置，回到默认摆位
+  onPropsReset: function () {
+    if (!this.stage) return;
+    const n = this.stage.resetPropDrag();
+    this.savePref('propPos', {});
+    kit.haptic(this, 'toggle');
+    kit.toast(this, n ? '小景已恢复默认摆放' : '小景已经是默认摆放', 1400);
   },
   onClean: function () {
     kit.haptic(this, 'toggle');

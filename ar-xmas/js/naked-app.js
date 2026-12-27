@@ -1,6 +1,7 @@
 /* naked-app.js — 裸眼 3D 舞台页
  * 渲染（bloom 发光）、取景（好物不裁切 + 场景落在顶栏与底栏之间）、手势（拖动环视 / 双指缩放 / 轻点 / 长按 / 快甩 / 双击复位 / 甩动旋转）、
- * 摇一摇雪暴、触感反馈、自己挂装饰、主题 / 造型 / 偏好、铃声、拍照 / 录像（可加水印）、分享 */
+ * 摇一摇雪暴、触感反馈、自己挂装饰、主题 / 造型 / 偏好、铃声、拍照 / 录像（可加水印）、分享；
+ * 场景好物在竖屏下贴着树干两侧摆，按住好物拖动可以自己摆放（位置会记住，在「更多」里能恢复默认） */
 (function () {
   'use strict';
   const $ = U.$;
@@ -27,7 +28,9 @@
     mark: U.prefs.get('mark', true),
     music: U.prefs.get('music', false),
     haptics: U.prefs.get('haptics', true),
-    motion: U.prefs.get('motion', false)
+    motion: U.prefs.get('motion', false),
+    propPos: (function () { const p = U.prefs.get('propPos', null); return p && typeof p === 'object' && !Array.isArray(p) ? p : null; })(),   // 拖动摆放过的好物位置
+    propTip: U.prefs.get('propTip', false)       // 「好物可以拖动」的提示只出一次
   };
   let watermark = !!prefs.mark;
   let musicOn = false;
@@ -53,6 +56,7 @@
     onProgress: function (p) { U.setProgress(p); }
   });
   window.__naked = { world: world, renderer: renderer, camera: camera };
+  if (prefs.propPos) world.setPropDrag(prefs.propPos);       // 上次拖动摆放好物的位置（好物是异步载入的，这里记下就行）
 
   /* ---------- 发光（bloom）：场景画进 sRGB 渲染目标（与直接画到屏幕完全一致），再叠一层辉光 ---------- */
   let composer = null, bloomPass = null, quality = U.perf.cfg();
@@ -98,13 +102,16 @@
   /* 按给定仰角取景：把树顶和光环沿的 8 个点投影到屏幕上，收放距离并居中，
    * 保证整棵树（含光环近端）完整落在顶部栏与底部操作栏之间。
    * 环视时俯仰一变就重算一次，只有几十次投影。 */
+  // 竖屏（手机）：好物不绕树一圈，改成贴着树干两侧摆，见 XmasScene.PORTRAIT_PROPS
+  const isPortrait = function () { return window.innerHeight > window.innerWidth * 1.15; };
   function computeFit(elev) {
     const w = window.innerWidth, h = window.innerHeight;
     const tan = Math.tan(FOV * Math.PI / 360);
     const landscape = h < 480;
+    const portrait = isPortrait();
     const top = cssPx('--sat') + (landscape ? 8 : 56);
     const bottom = cssPx('--sab') + (landscape ? 76 : 100);
-    const R = world.frameRadius ? world.frameRadius() : world.spec.ringR * 1.06;
+    const R = world.frameRadius ? world.frameRadius(portrait) : world.spec.ringR * 1.06;
     const contentH = world.contentHeight ? world.contentHeight() : world.spec.treeH * 1.2;
     view.target.set(0, contentH * 0.5, 0);
     let dist = (contentH + R) / (2 * tan * Math.max(0.3, 1 - (top + bottom) / h));
@@ -133,6 +140,20 @@
     const f = computeFit(view.elev);
     view.baseDist = f.dist;
     view.fitElev = view.elev; view.fitDist = f.dist; view.fitDy = f.dy;
+    layoutProps();
+  }
+  /* 好物落点：竖屏按默认摆位贴着树干两侧（要拿「正面、不缩放」的取景把画面上的落点换算到雪地上，所以先把相机摆到那个位姿），
+   * 宽屏绕圈；拖过的以拖动为准。算完相机下一帧就会摆回实际视角 */
+  function layoutProps() {
+    if (!world.layoutProps) return;
+    const w = window.innerWidth, h = window.innerHeight;
+    camera.aspect = w / h;
+    if (Math.abs(view.fitDy) > 0.5) camera.setViewOffset(w, h, 0, view.fitDy, w, h); else camera.clearViewOffset();
+    camera.position.set(view.target.x, view.target.y + Math.sin(view.elev) * view.fitDist, Math.cos(view.elev) * view.fitDist);
+    camera.lookAt(view.target);
+    camera.updateMatrixWorld();
+    camera.updateProjectionMatrix();
+    world.layoutProps(camera, isPortrait());
   }
   world.onLayout = function () { frame(); camera.updateProjectionMatrix(); };
   function resize() {
@@ -251,6 +272,18 @@
   let lastTap = null;                   // 上一次轻点（双击检测）
   let lastHit = null, lastHitAt = 0;
   let lastGustAt = 0;
+  // 拖动摆放好物：dragKey 是按住的那个好物，grabOff 是按下时它和手指在画面上的偏移（按住哪儿就从哪儿挪）
+  let dragKey = null, dragMoved = false, grabOff = { dx: 0, dy: 0 };
+  const ndcX = function (px) { return (px / window.innerWidth) * 2 - 1; };
+  const ndcY = function (py) { return -(py / window.innerHeight) * 2 + 1; };
+  function savePropDrag(feedback) {
+    const d = world.getPropDrag ? world.getPropDrag() : {};
+    prefs.propPos = d; U.prefs.set('propPos', d);
+    frame();                                  // 拖过的好物不再占取景的两侧，画面重算
+    if (!feedback) return;
+    U.haptic('place');
+    if (!prefs.propTip) { prefs.propTip = true; U.prefs.set('propTip', true); U.toast('摆放已记住 · 在「更多」里可以恢复默认', 2200); }
+  }
   let pressTimer = 0, pressRingTimer = 0, pressRAF = 0;
   const ring = $('#pressRing');
   const hintEl = $('#hint');
@@ -361,9 +394,18 @@
     try { el.setPointerCapture(e.pointerId); } catch (err) { /* ignore */ }
     if (pointers.size === 1 && e.isPrimary !== false) {
       tap = { x: e.clientX, y: e.clientY, t: performance.now(), id: e.pointerId, moved: false, used: false };
-      startPress(tap);
+      // 按在好物上：这一下是拖动摆放（挪过 10px 才算拖），不转镜头、不出长按环；没挪动就松手照常算轻点
+      dragKey = !world.isDecorMode() && world.propAt ? world.propAt(ndcX(e.clientX), ndcY(e.clientY), camera) : null;
+      if (dragKey) {
+        dragMoved = false;
+        const sp = world.propScreenPos(dragKey, camera);
+        grabOff = sp ? { dx: sp.x - e.clientX, dy: sp.y - e.clientY } : { dx: 0, dy: 0 };
+      } else startPress(tap);
     } else {
       cancelPress();
+      // 第二根手指落下是在缩放，拖动到此为止：已经挪过的位置照样记下来，好物留在原地
+      if (dragKey && dragMoved) savePropDrag(false);
+      dragKey = null; dragMoved = false;
       if (tap) tap.moved = true;
       const p = Array.from(pointers.values());
       pinchStart = Math.hypot(p[0].x - p[1].x, p[0].y - p[1].y) || 1;
@@ -376,6 +418,17 @@
     if (!p) return;
     const dx = e.clientX - p.x, dy = e.clientY - p.y;
     const nowM = performance.now();
+    // 拖着好物：只挪好物，镜头不动
+    if (dragKey && tap && tap.id === e.pointerId) {
+      p.x = e.clientX; p.y = e.clientY; p.tm = nowM;
+      if (!dragMoved && Math.hypot(e.clientX - tap.x, e.clientY - tap.y) > 10) { dragMoved = true; U.haptic('tap'); }
+      if (dragMoved && world.groundAt) {
+        const g = world.groundAt(ndcX(e.clientX + grabOff.dx), ndcY(e.clientY + grabOff.dy), camera);
+        if (g) world.dragProp(dragKey, g);
+      }
+      markInteract();
+      return;
+    }
     const dtm = Math.max(8, nowM - p.tm);
     const spd = Math.hypot(dx, dy) / dtm;        // px / ms
     p.tm = nowM;
@@ -403,6 +456,12 @@
     pointers.delete(e.pointerId);
     if (tap && tap.id === e.pointerId) {
       cancelPress();
+      if (dragKey) {
+        // 拖完好物：记下位置，这一次不算点按（没挪动的往下走，照常当轻点）
+        const moved = dragMoved;
+        dragKey = null; dragMoved = false;
+        if (moved) { tap = null; lastTap = null; savePropDrag(true); return; }
+      }
       const isUp = e.type === 'pointerup' && !tap.moved && !tap.used && performance.now() - tap.t < 380 && pointers.size === 0;
       if (isUp) {
         const now = performance.now();
@@ -533,8 +592,20 @@
       world.setProps(ordered);
       prefs.props = ordered; U.prefs.set('props', ordered);
       syncPropChips();
+      frame();                                  // 竖屏下两侧要给好物让位，取景重算
+      if (i < 0 && ordered.length && !prefs.propTip) { prefs.propTip = true; U.prefs.set('propTip', true); U.toast('关掉面板后，按住好物拖动可以自己摆放', 2200); }
     });
     propList.appendChild(b);
+  });
+
+  // 好物拖乱了自己摆：清掉拖过的位置，回到默认摆位
+  const btnPropReset = $('#btnPropReset');
+  if (btnPropReset) btnPropReset.addEventListener('click', function () {
+    U.haptic('toggle');
+    const n = world.resetPropDrag ? world.resetPropDrag() : 0;
+    prefs.propPos = {}; U.prefs.set('propPos', {});
+    frame();
+    U.toast(n ? '好物已恢复默认摆放' : '好物已经是默认摆放', 1400);
   });
 
   /* ---------- 自己挂装饰 ---------- */
@@ -795,6 +866,8 @@
   window.__naked.prefs = prefs;
   window.__naked.getRec = function () { return rec; };
   window.__naked.view = view;
+  window.__naked.layoutProps = layoutProps;
+  window.__naked.isPortrait = isPortrait;
   window.__naked.setDecorMode = setDecorMode;
   requestAnimationFrame(function (now) { last = now; loop(now); });
 })();
