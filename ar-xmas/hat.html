@@ -1,0 +1,74 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover">
+<meta name="theme-color" content="#0b0d14">
+<title>AR 圣诞帽 · AR 圣诞树</title>
+<meta name="description" content="用相机实时给自己戴一顶圣诞帽，或者上传头像照片自动戴上；帽子可以拖动、缩放、旋转，保存成图片。">
+<link rel="icon" href="data:,">
+<link rel="preload" href="assets/lib/face/face-api.min.js" as="script">
+<link rel="stylesheet" href="css/app.css">
+</head>
+<body class="page-hat on-scene">
+  <canvas id="view" class="hat-view" role="img" aria-label="戴着圣诞帽的画面"></canvas>
+  <video id="cam" playsinline muted autoplay hidden></video>
+
+  <header class="topbar">
+    <a class="icon-btn" href="index.html" aria-label="返回首页"><span class="ico" data-ico="arrow-left"></span></a>
+    <span class="topbar-title">AR 圣诞帽</span>
+    <span class="spacer"></span>
+    <span class="status" id="status"><span class="dot" aria-hidden="true"></span><span id="statusText">准备中</span></span>
+  </header>
+
+  <!-- 画面中下方的说明：没找到脸 / 相机没开时怎么操作 -->
+  <p class="hat-tip" id="hatTip">正在加载人脸检测…</p>
+
+  <!-- 第一次进来：两个入口 -->
+  <div class="hat-start" id="hatStart">
+    <div class="hat-start-card">
+      <h1>戴一顶圣诞帽</h1>
+      <p>打开相机实时戴，或者传一张头像照片。照片只在这台设备上处理，不会上传。</p>
+      <div class="hat-start-actions">
+        <button class="btn btn-primary btn-lg" id="btnStartCam" type="button"><span class="ico" data-ico="camera"></span>开启相机</button>
+        <button class="btn btn-lg" id="btnStartPhoto" type="button"><span class="ico" data-ico="image"></span>上传照片</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- 底部：模式切换 + 帽子调整 -->
+  <div class="hat-panel" id="hatPanel" hidden>
+    <div class="hat-row hat-modes" role="tablist" aria-label="图片来源">
+      <button class="tray-btn" id="modeCam" type="button" role="tab" aria-selected="true"><span class="ico" data-ico="camera"></span><span>相机实时</span></button>
+      <button class="tray-btn" id="modePhoto" type="button" role="tab" aria-selected="false"><span class="ico" data-ico="image"></span><span>上传照片</span></button>
+    </div>
+    <div class="hat-row hat-tools" id="hatTools" role="toolbar" aria-label="调整帽子" hidden>
+      <button class="tray-btn" id="btnHatAuto" type="button" aria-pressed="true"><span class="ico" data-ico="scan"></span><span>自动跟随</span></button>
+      <button class="tray-btn" id="btnHatSmaller" type="button" aria-label="帽子缩小"><span class="hat-glyph">−</span><span>缩小</span></button>
+      <button class="tray-btn" id="btnHatBigger" type="button" aria-label="帽子放大"><span class="hat-glyph">+</span><span>放大</span></button>
+      <button class="tray-btn" id="btnHatRotL" type="button" aria-label="帽子向左转"><span class="ico hat-flip" data-ico="rotate"></span><span>左转</span></button>
+      <button class="tray-btn" id="btnHatRotR" type="button" aria-label="帽子向右转"><span class="ico" data-ico="rotate"></span><span>右转</span></button>
+      <button class="tray-btn" id="btnHatReset" type="button" aria-label="帽子回到自动戴好的位置"><span class="ico" data-ico="reset"></span><span>复位</span></button>
+    </div>
+  </div>
+
+  <!-- 最底下：快门 / 选照片、保存 -->
+  <nav class="dock" id="dockCam" aria-label="拍照" hidden>
+    <button class="shutter" id="btnShutter" type="button" aria-label="拍照"><span class="ico" data-ico="camera"></span></button>
+  </nav>
+  <nav class="dock hat-dock-wide" id="dockPhoto" aria-label="照片" hidden>
+    <button class="btn" id="btnPick" type="button"><span class="ico" data-ico="image"></span>换一张</button>
+    <button class="btn btn-primary" id="btnSavePhoto" type="button"><span class="ico" data-ico="download"></span>保存图片</button>
+  </nav>
+  <nav class="dock hat-dock-wide" id="dockPhotoEmpty" aria-label="照片" hidden>
+    <button class="btn btn-primary btn-lg" id="btnPickFirst" type="button"><span class="ico" data-ico="image"></span>选择照片</button>
+  </nav>
+  <input type="file" id="fileInput" accept="image/*" hidden>
+
+  <div class="toast" id="toast" role="status" aria-live="polite"></div>
+
+  <script src="assets/lib/face/face-api.min.js"></script>
+  <script src="js/util.js"></script>
+  <script src="js/hat-app.js"></script>
+</body>
+</html>

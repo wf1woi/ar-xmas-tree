@@ -4,6 +4,7 @@
 
 - **裸眼 3D 舞台**（手机浏览器直接看）：月下雪地里的圣诞树，地面有真实的树影，远处是林线和弯月。**4 棵可选圣诞树**（写实冷杉 / 雪松银装 / 奶油雪松 / 原版低模）+ **8 个可选场景好物**（雪人、驯鹿、小矮人、胡桃夹子、礼物堆、花环、金铃铛、大彩球）+ **6 个代码绘制的小景**（雪地灯、路灯、木栅栏、雪橇、姜饼屋、企鹅一家，不用下载）+ 程序化彩球 / 双路彩灯 / 枝头挂饰 / 礼物盒 / 光环舞台；镜头可以绕着树转一整圈，四面都有林线、星幕和星座；**自己挂装饰**、4 套夜色主题、摇一摇 / 长按 / 甩动等体感玩法、震动反馈、带水印的拍照 / 录像。
 - **真实 AR**（手机后置摄像头）：把树放到真实桌面；打印一张 Hiro 标记卡，树会稳稳「长」在卡片上（AR.js 标记追踪），没有卡片时自动切手动摆放。造型 / 好物 / 主题 / 自己挂的装饰都和舞台页互通，另有补光、水印合成拍照 / 录像。
+- **AR 圣诞帽**（`ar-xmas/hat.html`）：前置相机实时戴帽，或上传头像照片自动戴上；帽子可拖动、双指缩放旋转，存成图片。人脸检测在本机浏览器里跑（自带 face-api.js，不走 CDN），照片和视频不上传。
 - **微信小程序**：同一套画风的首页 + 裸眼 3D + 真实 AR（Canvas 2D 软件渲染，无 npm 依赖）。
 
 **在线体验：**
@@ -43,6 +44,11 @@
 - **素材加量**：树上多了一排冰凌和蝴蝶结；新增 6 个代码绘制的小景（雪地灯默认开，路灯 / 木栅栏 / 雪橇 / 姜饼屋 / 企鹅一家在「更多」里选）；自己挂的装饰新增蝴蝶结 / 冰凌 / 雪花。
 - **性能**：默认画面高画质 120 次绘制 / 16.1 万三角形（上一版 112 次 / 15.6 万），低画质 91 次 / 10 万；小景全开再多 14–25 次。小程序换成 360° 环视后每帧画布调用只多约 6%。
 
+**2026-12-27 增量：小景自己摆 + AR 圣诞帽**
+
+- **小景贴树摆、能拖动**：手机竖屏下好物默认贴着树干两侧摆（原来绕树一圈，树后的被挡、两侧的被裁，网页版还会把镜头拉远）；两端都支持按住好物拖动自己摆放，松手记住、重进还在，设置里「恢复默认」一键还原。
+- **AR 圣诞帽（仅网页版）**：新页面 `hat.html`，相机实时戴帽 / 上传头像照片戴帽，帽子可拖动、双指缩放旋转、按钮微调、复位，成品存图；人脸检测用自带的 face-api.js（TinyFaceDetector + 68 点 tiny），模型共约 940 KB，全部本地运行。
+
 ## 互动玩法（裸眼 3D 与真实 AR 通用）
 
 | 操作 | 效果 |
@@ -69,10 +75,11 @@
 │  ├─ naked3d.html             裸眼 3D 舞台
 │  ├─ ar.html                  真实 AR
 │  ├─ marker.html              Hiro 标记卡打印页
+│  ├─ hat.html                 AR 圣诞帽（相机实时 / 上传照片）
 │  ├─ css/app.css
-│  ├─ js/  util.js · jingle.js · xmas-scene.js · home-app.js · naked-app.js · ar-app.js
+│  ├─ js/  util.js · jingle.js · xmas-scene.js · home-app.js · naked-app.js · ar-app.js · hat-app.js
 │  ├─ assets/
-│  │  ├─ lib/                  three.js r128 · GLTFLoader · AR.js 3.4.5 · post/（后期辉光）
+│  │  ├─ lib/                  three.js r128 · GLTFLoader · AR.js 3.4.5 · post/（后期辉光）· face/（face-api.js + 人脸模型）
 │  │  ├─ models/               4 棵圣诞树 + 8 个场景好物 GLB（CC0 / MIT，见 CREDITS.md）
 │  │  └─ data/                 camera_para.dat · Hiro 标记图 / 特征文件
 │  ├─ preview/                 最新效果截图
@@ -87,7 +94,7 @@
 
 ## 部署
 
-- **GitHub Pages**：`.github/workflows/pages.yml` 会在 `main` 分支 `ar-xmas/` 有更新时，自动把 H5 的四个页面 + `css/ js/ assets/` 发布到 https://wf1woi.github.io/ar-xmas-tree/ （跳过 `preview/` 截图与文档；HTTPS 已强制，摄像头 / 陀螺仪可直接用）。也可以到 Actions 页手动 Run workflow。
+- **GitHub Pages**：`.github/workflows/pages.yml` 会在 `main` 分支 `ar-xmas/` 有更新时，自动把 H5 的五个页面 + `css/ js/ assets/` 发布到 https://wf1woi.github.io/ar-xmas-tree/ （跳过 `preview/` 截图与文档；HTTPS 已强制，摄像头 / 陀螺仪可直接用）。也可以到 Actions 页手动 Run workflow。
 - **WorkBuddy 托管**：在 WorkBuddy 里对 `ar-xmas/` 目录重新「发布」即可更新另一个线上链接。
 - 改完代码 `git push` 后 GitHub Pages 约半分钟自动更新。
 

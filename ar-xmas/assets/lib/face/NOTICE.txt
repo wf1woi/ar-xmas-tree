@@ -1,0 +1,21 @@
+face-api.js 0.22.2（浏览器包 face-api.min.js）
+================================================
+
+来源：https://github.com/justadudewhohacks/face-api.js
+许可证：MIT，全文见 LICENSE.face-api.js（Copyright (c) 2018 Vincent Mühler）。
+
+这个浏览器包里打包了 TensorFlow.js 1.x（@tensorflow/tfjs-core 等）。
+TensorFlow.js 是 Apache-2.0 许可，全文见 LICENSE-tfjs.txt；
+其发布文件的许可头如下（同一句声明也保留在 face-api.min.js 内部）：
+
+    Copyright 2020 Google LLC. All Rights Reserved.
+    Licensed under the Apache License, Version 2.0 (the "License");
+    you may not use this file except in compliance with the License.
+    You may obtain a copy of the License at
+    http://www.apache.org/licenses/LICENSE-2.0
+
+权重文件 weights/ 下的是随 face-api.js 发布的模型：
+  tiny_face_detector_model-*        TinyFaceDetector
+  face_landmark_68_tiny_model-*     68 点人脸关键点（tiny 版）
+
+以上文件均原样拷贝，没有修改；本站不请求任何第三方 CDN。
