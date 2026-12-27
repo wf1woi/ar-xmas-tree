@@ -114,8 +114,8 @@
       const eyeR = mean(36, 41), eyeL = mean(42, 47), brow = mean(17, 26), chin = P[8];
       const H = Math.max(8, chin.y - brow.y);                 // 眉心到下巴
       // 帽宽用检测框：下颌线在低清相机帧里量得偏小（同一张脸 95 vs 115 像素），按它推帽宽会忽大忽小；
-      // 检测框含头发，宽度正好是帽檐该有的宽度。帽檐下沿压在眉毛上方一点点。
-      return { x: (eyeR.x + eyeL.x) / 2, y: brow.y - H * 0.12, w: Math.max(8, b.width * 1.02), rot: Math.atan2(eyeL.y - eyeR.y, eyeL.x - eyeR.x) };
+      // 检测框含头发，宽度正好是帽檐该有的宽度。帽檐下沿压在发际线（眉毛上方）。
+      return { x: (eyeR.x + eyeL.x) / 2, y: brow.y - H * 0.10, w: Math.max(8, b.width * 1.12), rot: Math.atan2(eyeL.y - eyeR.y, eyeL.x - eyeR.x) };
     }
     return { x: b.x + b.width / 2, y: b.y + b.height * 0.08, w: b.width * 1.02, rot: 0 };
   }
@@ -155,8 +155,8 @@
   // 帽子素材：Wikimedia Commons / OpenClipart 的圣诞帽（CC0 公有领域，见 assets/hat/README.md）。
   // 已转正、提亮，按「帽檐宽 = 图片宽」归一化。ANCHOR 是帽檐中点在图里的位置（图片宽 = 1）。
   const HAT_SRC = 'assets/hat/santa-hat.png';
-  const HAT_ANCHOR = { x: 0.632, y: 0.876 };      // 帽檐中点（图片坐标，相对宽 / 高）
-  const HAT_ASPECT = 471 / 708;                    // 图片高宽比
+  const HAT_ANCHOR = { x: 0.597, y: 0.93 };       // 帽檐下沿（照片素材毛边很厚，按下沿对齐发际线）
+  const HAT_ASPECT = 674 / 708;                    // 图片高宽比
   const hatImg = new Image();
   let hatReady = false;
   hatImg.onload = () => { hatReady = true; S.dirty = true; };

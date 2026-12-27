@@ -1,10 +1,14 @@
 # 圣诞帽素材
 
-- `santa-hat.png`：页面实际使用的透明背景帽子图（708×471，按「帽檐宽 = 图片宽」归一化，帽檐中点在图片 (0.632, 0.876) 处）。
-- `santa-hat-source.svg`：原始矢量图，方便以后重新导出或改色。
+- `santa-hat.png`：页面实际使用的照片级圣诞帽（708×674，透明背景，毛茸茸的白毛边 + 绒球）。
+  锚点按毛边下沿对齐发际线（图片 (0.597, 0.93) 处）。
 
-来源：Wikimedia Commons「File:Santa hat.svg」
-https://commons.wikimedia.org/wiki/File:Santa_hat.svg
-原始作者 Theresa Knott（来自 OpenClipart），**CC0 公有领域**，可自由商用、修改，无需署名。
+来源：PNGimg「Santa hat PNG」
+https://pngimg.com/images/holidays/santa_hat （其中的 santa_hat_PNG2.png）
+许可：**CC BY-NC 4.0**（知识共享 署名-非商业性使用），https://creativecommons.org/licenses/by-nc/4.0/
+即：可自由使用、修改，需注明来源，**不得用于商业用途**。本项目为个人圣诞小项目，属非商业使用。
 
-本项目做的处理：转正（帽檐放水平，旋转约 −12°）、红色提亮成圣诞红、裁掉空白边、导出为 PNG。
+本项目做的处理：转正（毛边放水平）、裁掉空白边、按帽檐宽归一化导出为 PNG。
+
+之前用过一版 Wikimedia Commons / OpenClipart 的剪贴画帽子（CC0），已被本素材替换；
+`santa-hat-source.svg` 是那张剪贴画的源文件，仅留档，页面不再使用。
