@@ -474,6 +474,8 @@
   /* 拖动摆放好物：和裸眼 3D 页同一套（world.propAt / groundAt / dragProp，位置存在同一份偏好里）。
    * dragKey 是按住的那个好物，grabOff 是按下时它和手指在画面上的偏移（按住哪儿就从哪儿挪） */
   let dragKey = null, dragMoved = false, grabOff = { dx: 0, dy: 0 };
+  // 拖着好物时落下第二根手指：进入「旋转好物」模式，双指转动调朝向（不缩放场景）
+  let propRot = null;
   const camNow = function () { return state.tracked ? camera : manualCam; };
   function ndcAt(cx, cy) {
     const C = view.canvasRect || { x: 0, y: 0, w: window.innerWidth, h: window.innerHeight };
@@ -604,8 +606,15 @@
       if (dragKey) { dragMoved = false; grabOff = propGrabOffset(dragKey, e.clientX, e.clientY); } else startPress(tap);
     } else {
       cancelPress();
-      // 第二根手指落下是在缩放，拖动到此为止：已经挪过的位置照样记下来，好物留在原地
-      if (dragKey && dragMoved) savePropDrag(false);
+      // 正拖着好物时落下第二根手指：进入旋转好物模式，双指转动调朝向；否则是缩放场景
+      if (dragKey) {
+        const p = Array.from(pointers.values());
+        propRot = { key: dragKey, a0: Math.atan2(p[1].y - p[0].y, p[1].x - p[0].x) };
+        if (dragMoved) savePropDrag(false);
+        dragKey = null; dragMoved = false;
+        gesture = null;
+        return;
+      }
       dragKey = null; dragMoved = false;
       if (tap) tap.moved = true;
     }
@@ -623,6 +632,17 @@
     const dtm = Math.max(8, nowM - p.tm);
     const spd = Math.hypot(e.clientX - p.x, e.clientY - p.y) / dtm;
     p.tm = nowM;
+    // 旋转好物：双指转动调朝向，场景不动
+    if (propRot && pointers.size === 2) {
+      p.x = e.clientX; p.y = e.clientY;
+      const arr = Array.from(pointers.values());
+      const a = Math.atan2(arr[1].y - arr[0].y, arr[1].x - arr[0].x);
+      let da = a - propRot.a0;
+      da = Math.atan2(Math.sin(da), Math.cos(da));
+      if (world.rotateProp) world.rotateProp(propRot.key, da);
+      propRot.a0 = a;
+      return;
+    }
     // 拖着好物：只挪好物，场景不动
     if (dragKey && tap && tap.id === e.pointerId) {
       p.x = e.clientX; p.y = e.clientY;
@@ -660,6 +680,11 @@
     if (!pointers.has(e.pointerId)) return;
     const t = tap;
     pointers.delete(e.pointerId);
+    // 旋转好物结束：记住朝向
+    if (propRot) {
+      if (pointers.size < 2) { savePropDrag(true); propRot = null; }
+      return;
+    }
     // 拖完好物：记下位置，这一次不算点按（没挪动的往下走，照常当轻点）
     if (dragKey && t && t.id === e.pointerId) {
       const moved = dragMoved;
@@ -989,7 +1014,7 @@
       world.setProps(ordered);
       prefs.props = ordered; U.prefs.set('props', ordered);
       syncPropChips();
-      if (i < 0 && ordered.length && !prefs.propTip) { prefs.propTip = true; U.prefs.set('propTip', true); U.toast('关掉面板后，按住好物拖动可以自己摆放', 2200); }
+      if (i < 0 && ordered.length && !prefs.propTip) { prefs.propTip = true; U.prefs.set('propTip', true); U.toast('关掉面板后，按住好物拖动摆放，加一根手指转动调朝向', 2200); }
     });
     propList.appendChild(b);
   });

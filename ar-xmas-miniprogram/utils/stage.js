@@ -409,12 +409,12 @@ function create() {
     if (!obj || typeof obj !== 'object') return;
     Object.keys(obj).forEach(function (k) {
       const v = obj[k];
-      if (PROPS[k] && v && isFinite(v.x) && isFinite(v.z)) S.propDrag[k] = { x: v.x, z: v.z, k: isFinite(v.k) && v.k > 0 ? v.k : 1 };
+      if (PROPS[k] && v && isFinite(v.x) && isFinite(v.z)) S.propDrag[k] = { x: v.x, z: v.z, k: isFinite(v.k) && v.k > 0 ? v.k : 1, r: isFinite(v.r) ? v.r : 0 };
     });
   };
   api.propDragged = function () {
     const out = {};
-    Object.keys(S.propDrag).forEach(function (k) { const v = S.propDrag[k]; out[k] = { x: Math.round(v.x * 1000) / 1000, z: Math.round(v.z * 1000) / 1000, k: v.k || 1 }; });
+    Object.keys(S.propDrag).forEach(function (k) { const v = S.propDrag[k]; out[k] = { x: Math.round(v.x * 1000) / 1000, z: Math.round(v.z * 1000) / 1000, k: v.k || 1, r: Math.round((v.r || 0) * 1000) / 1000 }; });
     return out;
   };
   api.resetPropDrag = function () { const n = Object.keys(S.propDrag).length; S.propDrag = {}; return n; };
@@ -443,8 +443,24 @@ function create() {
     if (rr < lo || rr > hi) { const kk = clamp(rr, lo, hi) / (rr || 1); px *= kk; pz *= kk; }
     const cur = S.propPos && S.propPos[key];
     const k = cur ? (cur.k || 1) : 1;
-    S.propDrag[key] = { x: px / RING_R, z: pz / RING_R, k: k };
+    const r0 = S.propDrag[key] ? (S.propDrag[key].r || 0) : 0;
+    S.propDrag[key] = { x: px / RING_R, z: pz / RING_R, k: k, r: r0 };
     if (cur) { cur.x = px; cur.z = pz; }
+    return true;
+  };
+  // 小景是代码画的「纸片」，没有真正的 3D 旋转，用左右镜像模拟转向（跟圣诞帽翻转一个意思）。
+  // r < 0 视为翻转；传进来的增量累计，转过一定角度就换向。
+  api.rotateProp = function (key, dRot) {
+    if (!PROPS[key]) return false;
+    if (!S.propDrag[key]) {
+      const cur = S.propPos && S.propPos[key];
+      if (cur) S.propDrag[key] = { x: cur.x / RING_R, z: cur.z / RING_R, k: cur.k || 1, r: 0 };
+      else S.propDrag[key] = { x: 0, z: 0, k: 1, r: 0 };
+    }
+    S.propDrag[key].r = (S.propDrag[key].r || 0) + dRot;
+    // 小景落点里同步翻转标记，drawProp 按它镜像
+    const cur = S.propPos && S.propPos[key];
+    if (cur) cur.flip = S.propDrag[key].r < 0;
     return true;
   };
   api.setQuality = function (q) {
@@ -923,6 +939,7 @@ function create() {
     const q = it.q, u = it.s, p = PROPS[it.key];
     ctx.save();
     ctx.translate(q.x, q.y);
+    if (it.flip) ctx.scale(-1, 1);   // 翻转：左右镜像，换朝向
     ctx.fillStyle = 'rgba(10,16,24,.28)';
     ctx.beginPath(); ctx.ellipse(0, 0, u * p.w * 0.55, u * 0.016, 0, 0, TAU); ctx.fill();   // 影子
     PROP_DRAW[it.key](ctx, u);
@@ -951,7 +968,7 @@ function create() {
       const key = S.props[i], p = PROPS[key];
       if (!p) continue;
       const dg = S.propDrag[key];
-      if (dg) { out[key] = { x: dg.x * RING_R, z: dg.z * RING_R, k: dg.k || 1 }; continue; }
+      if (dg) { out[key] = { x: dg.x * RING_R, z: dg.z * RING_R, k: dg.k || 1, flip: (dg.r || 0) < 0 }; continue; }
       const s = portrait ? PORTRAIT_PROPS[key] : null;
       if (!s || !c0 || !front) { out[key] = { x: Math.cos(p.ang) * p.d * RING_R, z: Math.sin(p.ang) * p.d * RING_R, k: 1 }; continue; }
       const g = cam0.ground(cam0.cx + s.u * r, front.y + s.v * r);
@@ -1274,7 +1291,7 @@ function create() {
         const q = cam.proj(pp.x, 0, pp.z);
         if (!q) continue;
         const u = sc * q.s * (pp.k || 1), box = PROP_BOX[key];
-        items.push({ kind: 'prop', key: key, q: q, z: q.z + 0.02, s: u });
+        items.push({ kind: 'prop', key: key, q: q, z: q.z + 0.02, s: u, flip: !!pp.flip });
         if (box) S.propRects.push({ key: key, x: q.x, y: q.y, hw: box[0] * u, h: box[1] * u, z: q.z });   // 拖动摆放的感应框
       }
     }

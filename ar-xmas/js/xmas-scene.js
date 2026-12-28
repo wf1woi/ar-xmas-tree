@@ -1877,15 +1877,16 @@
     }
     function dragPose(id) {
       const dg = propDrag[id];
-      return dg ? { x: dg.x * spec.ringR, z: dg.z * spec.ringR, k: dg.k || 1 } : circlePose(id);
+      return dg ? { x: dg.x * spec.ringR, z: dg.z * spec.ringR, k: dg.k || 1, r: dg.r || 0 } : circlePose(id);
     }
-    // 把一个好物摆到雪地上的某个点：k 是大小；朝向略转向树心，栅栏这类沿圆周摆的自己定
+    // 把一个好物摆到雪地上的某个点：k 是大小、r 是用户自转的弧度；没自转的朝向略转向树心，栅栏这类沿圆周摆的自己定
     function setPropPose(id, p) {
       const w = propObjs[id];
       if (!w) return;
       const def = PROPS[id], k = p.k || 1;
       w.position.set(p.x, 0.004, p.z);
-      w.rotation.y = def.rotY ? def.rotY(Math.atan2(p.z, p.x)) : U.clamp(-p.x / (spec.ringR * 1.7), -0.5, 0.5);
+      const autoRot = def.rotY ? def.rotY(Math.atan2(p.z, p.x)) : U.clamp(-p.x / (spec.ringR * 1.7), -0.5, 0.5);
+      w.rotation.y = autoRot + (p.r || 0);
       w.scale.setScalar(k);
       w.userData.baseScale = k; w.userData.baseRotY = w.rotation.y;
     }
@@ -1949,12 +1950,12 @@
       if (!obj || typeof obj !== 'object') return;
       Object.keys(obj).forEach(function (k) {
         const v = obj[k];
-        if (PROPS[k] && v && isFinite(v.x) && isFinite(v.z)) propDrag[k] = { x: v.x, z: v.z, k: isFinite(v.k) && v.k > 0 ? v.k : 1 };
+        if (PROPS[k] && v && isFinite(v.x) && isFinite(v.z)) propDrag[k] = { x: v.x, z: v.z, k: isFinite(v.k) && v.k > 0 ? v.k : 1, r: isFinite(v.r) ? v.r : 0 };
       });
     };
     world.getPropDrag = function () {
       const out = {};
-      Object.keys(propDrag).forEach(function (k) { const v = propDrag[k]; out[k] = { x: Math.round(v.x * 1000) / 1000, z: Math.round(v.z * 1000) / 1000, k: v.k || 1 }; });
+      Object.keys(propDrag).forEach(function (k) { const v = propDrag[k]; out[k] = { x: Math.round(v.x * 1000) / 1000, z: Math.round(v.z * 1000) / 1000, k: v.k || 1, r: Math.round((v.r || 0) * 1000) / 1000 }; });
       return out;
     };
     world.resetPropDrag = function () { const n = Object.keys(propDrag).length; Object.keys(propDrag).forEach(function (k) { delete propDrag[k]; }); return n; };
@@ -1983,8 +1984,21 @@
       const rr = Math.hypot(x, z), lo = spec.ringR * 1.05, hi = spec.ringR * 4.2;
       if (rr < lo || rr > hi) { const kk = U.clamp(rr, lo, hi) / (rr || 1); x *= kk; z *= kk; }
       const k = propObjs[id] ? (propObjs[id].userData.baseScale || 1) : 1;
-      propDrag[id] = { x: x / spec.ringR, z: z / spec.ringR, k: k };
-      setPropPose(id, { x: x, z: z, k: k });
+      const r0 = propDrag[id] ? (propDrag[id].r || 0) : 0;
+      propDrag[id] = { x: x / spec.ringR, z: z / spec.ringR, k: k, r: r0 };
+      setPropPose(id, { x: x, z: z, k: k, r: r0 });
+      return true;
+    };
+    // 自转一个好物（弧度，累加）：没拖过的先按当前位置记一笔再转
+    world.rotateProp = function (id, dRot) {
+      if (!PROPS[id]) return false;
+      if (!propDrag[id]) {
+        const w = propObjs[id];
+        if (w) propDrag[id] = { x: w.position.x / spec.ringR, z: w.position.z / spec.ringR, k: w.userData.baseScale || 1, r: 0 };
+        else propDrag[id] = { x: 0, z: 0, k: 1, r: 0 };
+      }
+      propDrag[id].r = (propDrag[id].r || 0) + dRot;
+      setPropPose(id, dragPose(id));
       return true;
     };
 

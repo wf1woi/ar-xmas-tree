@@ -1,7 +1,7 @@
 /* naked-app.js — 裸眼 3D 舞台页
  * 渲染（bloom 发光）、取景（好物不裁切 + 场景落在顶栏与底栏之间）、手势（拖动环视 / 双指缩放 / 轻点 / 长按 / 快甩 / 双击复位 / 甩动旋转）、
  * 摇一摇雪暴、触感反馈、自己挂装饰、主题 / 造型 / 偏好、铃声、拍照 / 录像（可加水印）、分享；
- * 场景好物在竖屏下贴着树干两侧摆，按住好物拖动可以自己摆放（位置会记住，在「更多」里能恢复默认） */
+ * 场景好物在竖屏下贴着树干两侧摆，按住好物拖动摆放，加一根手指转动调朝向（位置会记住，在「更多」里能恢复默认） */
 (function () {
   'use strict';
   const $ = U.$;
@@ -274,6 +274,8 @@
   let lastGustAt = 0;
   // 拖动摆放好物：dragKey 是按住的那个好物，grabOff 是按下时它和手指在画面上的偏移（按住哪儿就从哪儿挪）
   let dragKey = null, dragMoved = false, grabOff = { dx: 0, dy: 0 };
+  // 拖着好物时落下第二根手指：进入「旋转好物」模式，双指转动调朝向（不缩放镜头）
+  let propRot = null;
   const ndcX = function (px) { return (px / window.innerWidth) * 2 - 1; };
   const ndcY = function (py) { return -(py / window.innerHeight) * 2 + 1; };
   function savePropDrag(feedback) {
@@ -403,13 +405,19 @@
       } else startPress(tap);
     } else {
       cancelPress();
-      // 第二根手指落下是在缩放，拖动到此为止：已经挪过的位置照样记下来，好物留在原地
-      if (dragKey && dragMoved) savePropDrag(false);
-      dragKey = null; dragMoved = false;
+      // 正拖着好物时落下第二根手指：进入旋转好物模式，双指转动调朝向；否则就是缩放镜头
+      if (dragKey) {
+        const p = Array.from(pointers.values());
+        propRot = { key: dragKey, a0: Math.atan2(p[1].y - p[0].y, p[1].x - p[0].x) };
+        if (dragMoved) savePropDrag(false);
+        dragKey = null; dragMoved = false;
+      } else {
+        dragKey = null; dragMoved = false;
+        const p = Array.from(pointers.values());
+        pinchStart = Math.hypot(p[0].x - p[1].x, p[0].y - p[1].y) || 1;
+        zoomStart = view.tZoom;
+      }
       if (tap) tap.moved = true;
-      const p = Array.from(pointers.values());
-      pinchStart = Math.hypot(p[0].x - p[1].x, p[0].y - p[1].y) || 1;
-      zoomStart = view.tZoom;
     }
   });
   el.addEventListener('pointermove', function (e) {
@@ -418,6 +426,18 @@
     if (!p) return;
     const dx = e.clientX - p.x, dy = e.clientY - p.y;
     const nowM = performance.now();
+    // 旋转好物：双指转动调朝向，镜头不动
+    if (propRot && pointers.size === 2) {
+      p.x = e.clientX; p.y = e.clientY;
+      const arr = Array.from(pointers.values());
+      const a = Math.atan2(arr[1].y - arr[0].y, arr[1].x - arr[0].x);
+      let da = a - propRot.a0;
+      da = Math.atan2(Math.sin(da), Math.cos(da));
+      if (world.rotateProp) world.rotateProp(propRot.key, da);
+      propRot.a0 = a;
+      markInteract();
+      return;
+    }
     // 拖着好物：只挪好物，镜头不动
     if (dragKey && tap && tap.id === e.pointerId) {
       p.x = e.clientX; p.y = e.clientY; p.tm = nowM;
@@ -454,6 +474,11 @@
     if (!pointers.has(e.pointerId)) return;
     const p = pointers.get(e.pointerId);
     pointers.delete(e.pointerId);
+    // 旋转好物结束：记住朝向
+    if (propRot) {
+      if (pointers.size < 2) { savePropDrag(true); propRot = null; }
+      return;
+    }
     if (tap && tap.id === e.pointerId) {
       cancelPress();
       if (dragKey) {
@@ -593,7 +618,7 @@
       prefs.props = ordered; U.prefs.set('props', ordered);
       syncPropChips();
       frame();                                  // 竖屏下两侧要给好物让位，取景重算
-      if (i < 0 && ordered.length && !prefs.propTip) { prefs.propTip = true; U.prefs.set('propTip', true); U.toast('关掉面板后，按住好物拖动可以自己摆放', 2200); }
+      if (i < 0 && ordered.length && !prefs.propTip) { prefs.propTip = true; U.prefs.set('propTip', true); U.toast('关掉面板后，按住好物拖动摆放，加一根手指转动调朝向', 2200); }
     });
     propList.appendChild(b);
   });

@@ -279,14 +279,19 @@ Page({
       }
       this._tx = x; this._ty = y;
     } else if (ts.length >= 2) {
-      // 第二根手指落下是在缩放，拖动到此为止：已经挪过的位置照样记下来，小景留在原地
-      if (this._dragKey && this._dragMoved) this.savePref('propPos', this.stage.propDragged());
-      this._dragKey = null; this._dragMoved = false;
+      // 正拖着小景时落下第二根手指：进入旋转小景模式（小程序里是左右镜像换朝向）；否则是缩放镜头
+      if (this._dragKey) {
+        this._propRot = { key: this._dragKey, a0: Math.atan2(ts[1].clientY - ts[0].clientY, ts[1].clientX - ts[0].clientX), acc: 0 };
+        if (this._dragMoved) this.savePref('propPos', this.stage.propDragged());
+        this._dragKey = null; this._dragMoved = false;
+      } else {
+        this._dragKey = null; this._dragMoved = false;
+        this._pinchD = Math.hypot(ts[1].clientX - ts[0].clientX, ts[1].clientY - ts[0].clientY) || 1;
+        this._zoom0 = this.view.tZoom;
+      }
       this._tapMoved = true;
       this._downMoved = true;
       this.cancelPress();
-      this._pinchD = Math.hypot(ts[1].clientX - ts[0].clientX, ts[1].clientY - ts[0].clientY) || 1;
-      this._zoom0 = this.view.tZoom;
     }
   },
 
@@ -317,6 +322,22 @@ Page({
       this._lastMoveX = x; this._lastMoveT = now;
       this._tx = x; this._ty = y;
     } else if (ts.length >= 2) {
+      // 旋转小景：双指转动调朝向（小程序里是转过一定角度就左右镜像）
+      if (this._propRot) {
+        const a = Math.atan2(ts[1].clientY - ts[0].clientY, ts[1].clientX - ts[0].clientX);
+        let da = a - this._propRot.a0;
+        da = Math.atan2(Math.sin(da), Math.cos(da));
+        this._propRot.acc = (this._propRot.acc || 0) + da;
+        this._propRot.a0 = a;
+        // 累计转过约 35° 就翻转一次（小程序小景是纸片，镜像即换朝向）
+        if (Math.abs(this._propRot.acc) > 0.6) {
+          if (this.stage.rotateProp) this.stage.rotateProp(this._propRot.key, this._propRot.acc);
+          this._propRot.acc = 0;
+          kit.haptic(this, 'tap');
+        }
+        this._tapMoved = true;
+        return;
+      }
       const d = Math.hypot(ts[1].clientX - ts[0].clientX, ts[1].clientY - ts[0].clientY) || 1;
       v.tZoom = Math.max(0.66, Math.min(1.9, this._zoom0 * d / this._pinchD));
       this._tapMoved = true;
@@ -334,6 +355,13 @@ Page({
     this._tx = undefined; this._ty = undefined;
     this.cancelPress();
     const now = Date.now();
+    // 旋转小景结束：记住朝向
+    if (this._propRot) {
+      this.savePref('propPos', this.stage.propDragged());
+      this._propRot = null;
+      kit.haptic(this, 'place');
+      return;
+    }
     // 拖完小景：记下位置，这一次不算点按（没挪动的照常当轻点）
     if (this._dragKey && this._dragMoved) {
       this._dragKey = null; this._dragMoved = false;
@@ -524,7 +552,7 @@ Page({
     this.setData({ propList: propChips(this.props) });
     kit.haptic(this, 'toggle');
     // 第一次打开小景：提一句可以拖动摆放
-    if (i < 0 && !this.prefs.propTip) { this.savePref('propTip', true); kit.toast(this, '关掉面板后，按住小景拖动可以自己摆放', 2200); }
+    if (i < 0 && !this.prefs.propTip) { this.savePref('propTip', true); kit.toast(this, '关掉面板后，按住小景拖动摆放，加一根手指转动换朝向', 2200); }
   },
   // 小景拖乱了自己摆：清掉拖过的位置，回到默认摆位
   onPropsReset: function () {

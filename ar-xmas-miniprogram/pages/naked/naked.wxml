@@ -109,7 +109,7 @@
           </view>
         </view>
         <view class="row">
-          <view class="row-label">自己摆放<text class="row-sub">在场景里按住小景拖到想放的位置</text></view>
+          <view class="row-label">自己摆放<text class="row-sub">按住小景拖动，加一根手指转动换朝向</text></view>
           <view class="row-action" hover-class="dock-btn-hover" bindtap="onPropsReset">恢复默认</view>
         </view>
       </view>
