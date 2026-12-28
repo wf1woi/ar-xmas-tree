@@ -62,7 +62,8 @@
     el.modeCam.setAttribute('aria-selected', cam ? 'true' : 'false');
     el.modePhoto.setAttribute('aria-selected', photo ? 'true' : 'false');
     // 还没选来源（刚进来），或者当前这一侧什么都还没有：显示入口卡片
-    const empty = !S.mode || (cam && !running && S.cam !== 'starting') || (photo && !hasPhoto);
+    // （切后台暂停相机时 S.resumeCam 为真，不算 empty，保持相机界面，回来直接重启）
+    const empty = !S.mode || (cam && !running && S.cam !== 'starting' && !S.resumeCam) || (photo && !hasPhoto);
     el.start.hidden = !empty;
     el.panel.hidden = !!empty;
     el.dockCam.hidden = !(cam && running);
@@ -251,8 +252,10 @@
     const s = p.w * fit.s, a = -(mir ? -p.rot : p.rot);
     const dx = px - X, dy = py - Y;
     const lx = (dx * Math.cos(a) - dy * Math.sin(a)) / s, ly = (dx * Math.sin(a) + dy * Math.cos(a)) / s;
-    // 素材的命中范围：帽檐中点往上到帽尖、垂下来的帽尖和绒球也算
-    return lx >= -0.95 && lx <= 0.5 && ly >= -0.62 && ly <= 0.16;
+    // 素材的命中范围：帽檐中点往上到帽尖、垂下来的帽尖和绒球也算；翻转后帽尖换边，命中框跟着翻
+    const tipX = S.flip ? 0.95 : -0.95, bodyX = S.flip ? -0.5 : 0.5;
+    const lo = Math.min(tipX, bodyX), hi = Math.max(tipX, bodyX);
+    return lx >= lo && lx <= hi && ly >= -0.62 && ly <= 0.16;
   }
 
   /* ---------- 手势：拖动帽子；双指缩放 + 旋转 ---------- */
@@ -496,7 +499,17 @@
   $('#btnStartCam').addEventListener('click', () => { U.haptic('tap'); startCam(); });
   $('#btnStartPhoto').addEventListener('click', () => { U.haptic('tap'); setMode('photo'); pickPhoto(); });
   $('#btnPickFirst').addEventListener('click', () => { U.haptic('tap'); pickPhoto(); });
-  document.addEventListener('visibilitychange', () => { if (!document.hidden) S.dirty = true; });
+  // 切到后台 / 锁屏：停掉相机（不然摄像头一直采集，耗电、隐私指示灯常亮）；
+  // 回来时如果之前在相机模式，重新开。照片模式只标记重绘。
+  document.addEventListener('visibilitychange', () => {
+    if (document.hidden) {
+      if (S.mode === 'cam' && S.cam === 'running') { S.resumeCam = true; stopCam(); syncUi(); }
+    } else {
+      S.dirty = true;
+      if (S.resumeCam && S.mode === 'cam') { S.resumeCam = false; startCam(); }
+    }
+  });
+  window.addEventListener('pagehide', () => { if (S.cam === 'running') stopCam(); });
 
   syncUi(); layout();
   loadFace().then((ok) => { if (ok && !S.mode) { showTip(''); setStatus('检测就绪', 'lock'); } });
