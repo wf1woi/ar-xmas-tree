@@ -29,7 +29,8 @@
     seenAt: 0,                      // 最近一次检测到脸的时刻
     dirty: true,
     busy: false,
-    mirror: true                    // 前置摄像头：画面左右镜像（自拍习惯）
+    mirror: true,                   // 前置摄像头：画面左右镜像（自拍习惯）
+    flip: false                     // 帽子自身左右翻转（垂尖换边，帽檐位置不动）
   };
   const box = { x: 0, y: 0, w: 0, h: 0 };      // 画面里留给视频 / 照片的区域（CSS 像素）
   let fit = null;                              // 当前这一帧 图片像素 → 画面像素 的映射
@@ -68,6 +69,8 @@
     el.dockPhoto.hidden = !(photo && hasPhoto);
     el.dockPhotoEmpty.hidden = !(photo && !hasPhoto && !empty);
     el.btnHatAuto.setAttribute('aria-pressed', S.autoOn ? 'true' : 'false');
+    const flipBtn = $('#btnHatFlip');
+    if (flipBtn) flipBtn.setAttribute('aria-pressed', S.flip ? 'true' : 'false');
     el.tools.hidden = !S.mode || empty || !(running || hasPhoto);
     view.classList.toggle('ready', running || hasPhoto);
     // 底部几条栏加起来多高：说明文字放在它们上面
@@ -173,6 +176,9 @@
       sh.addColorStop(0, 'rgba(0,0,0,.28)'); sh.addColorStop(1, 'rgba(0,0,0,0)');
       g.fillStyle = sh;
       g.beginPath(); g.ellipse(0, 0.05 * wpx, 0.5 * wpx, 0.1 * wpx, 0, 0, Math.PI * 2); g.fill();
+      // 左右翻转：以帽檐中点为轴做水平镜像，垂尖换边、帽檐位置不动。
+      // 未翻转时图片左沿在 -anchorX；翻转后左沿在 +(anchorX - 1)（都以帽檐中点为原点）。
+      if (S.flip) g.scale(-1, 1);
       g.drawImage(hatImg, -HAT_ANCHOR.x * wpx, -HAT_ANCHOR.y * wpx * HAT_ASPECT, wpx, wpx * HAT_ASPECT);
       g.restore();
       return;
@@ -330,6 +336,7 @@
   $('#btnHatRotL').addEventListener('click', () => { U.haptic('tap'); nudge(1, -6 * Math.PI / 180); });
   $('#btnHatRotR').addEventListener('click', () => { U.haptic('tap'); nudge(1, 6 * Math.PI / 180); });
   $('#btnHatReset').addEventListener('click', () => { U.haptic('toggle'); resetHat(); showTip('帽子回到自动戴好的位置', 1400); });
+  $('#btnHatFlip').addEventListener('click', () => { U.haptic('tap'); S.flip = !S.flip; S.dirty = true; syncUi(); showTip(S.flip ? '帽子已左右翻转' : '帽子翻回来了', 1200); });
 
   /* ---------- 人脸检测 ---------- */
   const detOpt = () => new faceapi.TinyFaceDetectorOptions({ inputSize: FACE_SIZE, scoreThreshold: 0.4 });
