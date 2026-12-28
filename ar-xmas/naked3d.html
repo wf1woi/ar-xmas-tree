@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover">
 <meta name="theme-color" content="#0b0d14">
-<title>裸眼 3D · AR 圣诞树</title>
+<title>3D · AR 圣诞树</title>
 <link rel="icon" href="data:,">
 <link rel="preload" href="assets/lib/three.min.js" as="script">
 <link rel="preload" href="assets/models/fir-real.glb" as="fetch" crossorigin>
@@ -15,7 +15,7 @@
 
   <header class="topbar">
     <a class="icon-btn" href="index.html" aria-label="返回首页"><span class="ico" data-ico="arrow-left"></span></a>
-    <span class="topbar-title">裸眼 3D</span>
+    <span class="topbar-title">3D</span>
     <span class="spacer"></span>
     <button class="icon-btn" id="btnMusic" type="button" aria-label="铃声" aria-pressed="false"><span class="ico" data-ico="volume-off"></span></button>
   </header>
@@ -31,6 +31,11 @@
   </div>
   <div class="prop-rot-bar" id="propRotBar" hidden>
     <span id="propRotName">旋转</span>
+    <div class="prop-scale-ctl">
+      <button class="prop-scale-btn" id="propScaleDown" type="button" aria-label="缩小">−</button>
+      <span class="prop-scale-val" id="propScaleVal">1.0×</span>
+      <button class="prop-scale-btn" id="propScaleUp" type="button" aria-label="放大">+</button>
+    </div>
     <button class="prop-rot-done" id="propRotDone" type="button">完成</button>
   </div>
 

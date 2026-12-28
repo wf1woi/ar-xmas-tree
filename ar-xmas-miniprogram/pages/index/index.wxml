@@ -17,7 +17,7 @@
       <view class="entry" hover-class="entry-hover" bindtap="goNaked">
         <view class="ico ic-tree"></view>
         <view class="entry-text">
-          <view class="entry-title">裸眼 3D</view>
+          <view class="entry-title">3D</view>
           <view class="entry-sub">不用摄像头，随手看、自己挂装饰、拍照</view>
         </view>
         <view class="ico ic-chevron-right chev"></view>

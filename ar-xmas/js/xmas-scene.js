@@ -2001,6 +2001,18 @@
       setPropPose(id, dragPose(id));
       return true;
     };
+    // 调整一个好物的大小：k 是相对默认大小的倍率，限制在 0.4 ~ 2.5 倍
+    world.scaleProp = function (id, k) {
+      if (!PROPS[id]) return false;
+      if (!propDrag[id]) {
+        const w = propObjs[id];
+        if (w) propDrag[id] = { x: w.position.x / spec.ringR, z: w.position.z / spec.ringR, k: w.userData.baseScale || 1, r: 0 };
+        else propDrag[id] = { x: 0, z: 0, k: 1, r: 0 };
+      }
+      propDrag[id].k = U.clamp(k, 0.4, 2.5);
+      setPropPose(id, dragPose(id));
+      return true;
+    };
 
     function animPops(root, dt, strength, hop) {
       const ch = root.children;

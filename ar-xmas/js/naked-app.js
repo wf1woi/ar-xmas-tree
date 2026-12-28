@@ -284,7 +284,7 @@
     selProp = id;
     if (!rotRing) return;
     rotRing.hidden = !id; rotBar.hidden = !id;
-    if (id) { $('#propRotName').textContent = '拖动圆环旋转 · ' + (PROP_LABEL[id] || id); positionRotRing(); }
+    if (id) { $('#propRotName').textContent = (PROP_LABEL[id] || id); positionRotRing(); syncScaleLabel(); }
   }
   // 拖旋转手柄：绕圆心转，角度即自转量
   if (rotHandle) {
@@ -319,6 +319,28 @@
   }
   const rotDone = $('#propRotDone');
   if (rotDone) rotDone.addEventListener('click', function () { U.haptic('tap'); savePropDrag(false); selectProp(null); });
+  // 小景大小自定义：选中后点 − / + 缩放（每次 10%），显示当前倍率
+  function syncScaleLabel() {
+    const cur = world.getPropDrag && selProp && world.getPropDrag()[selProp];
+    const k = cur ? (cur.k || 1) : 1;
+    const v = $('#propScaleVal');
+    if (v) v.textContent = (Math.round(k * 100) / 100) + '×';
+  }
+  const scaleDown = $('#propScaleDown'), scaleUp = $('#propScaleUp');
+  if (scaleDown) scaleDown.addEventListener('click', function () {
+    if (!selProp) return;
+    const cur = world.getPropDrag && world.getPropDrag()[selProp];
+    const k = (cur ? (cur.k || 1) : 1) * 0.9;
+    if (world.scaleProp) world.scaleProp(selProp, k);
+    U.haptic('tap'); syncScaleLabel(); savePropDrag(false); positionRotRing();
+  });
+  if (scaleUp) scaleUp.addEventListener('click', function () {
+    if (!selProp) return;
+    const cur = world.getPropDrag && world.getPropDrag()[selProp];
+    const k = (cur ? (cur.k || 1) : 1) * 1.1;
+    if (world.scaleProp) world.scaleProp(selProp, k);
+    U.haptic('tap'); syncScaleLabel(); savePropDrag(false); positionRotRing();
+  });
   // 旋转环的位置：跟住选中小景在屏幕上的落点，半径按它的大小
   function positionRotRing() {
     if (!selProp || !rotRing) return;
@@ -432,11 +454,8 @@
     lastHit = hit; lastHitAt = performance.now();
     U.haptic(HAPTIC_BY_KIND[hit.kind] || 'tap');
     chime(CHIME_BY_KIND[hit.kind] || 'default');
-    // 点小景选中、出旋转轴；点别处取消选中
-    if (selectProp) {
-      if (hit.kind === 'prop' && hit.owner && !world.isDecorMode()) selectProp(hit.owner.userData.propId);
-      else selectProp(null);
-    }
+    // 点按小景只是互动（跳一下），不弹旋转条——旋转条在「拖动摆放完」时才出现，免得挡住后续操作。
+    // 想旋转：先拖动一下小景，松手即自动选中出环；点「完成」或点别处取消。
     if (world.isDecorMode() && hit.kind !== 'decorPlace' && hit.kind !== 'decorRemove' && hit.kind !== 'tree') {
       U.toast('点树枝才能挂上装饰', 1400);
     }
@@ -454,6 +473,8 @@
 
   el.addEventListener('pointerdown', function (e) {
     if (isCompatMouse(e)) return;
+    // 选中环/旋转条出现时，按在别处（不是手柄、不是旋转条）先取消选中，别挡住后续操作
+    if (selProp && !(e.target.closest && (e.target.closest('#propRotHandle') || e.target.closest('#propRotBar')))) selectProp(null);
     markInteract();
     pointers.set(e.pointerId, { x: e.clientX, y: e.clientY, tm: performance.now(), vx: 0, vxAt: 0 });
     try { el.setPointerCapture(e.pointerId); } catch (err) { /* ignore */ }
@@ -545,10 +566,10 @@
     if (tap && tap.id === e.pointerId) {
       cancelPress();
       if (dragKey) {
-        // 拖完好物：记下位置，这一次不算点按（没挪动的往下走，照常当轻点）
-        const moved = dragMoved;
+        // 拖完好物：记下位置并自动选中出旋转环（想接着转就拖圆环），这一次不算点按
+        const moved = dragMoved, key = dragKey;
         dragKey = null; dragMoved = false;
-        if (moved) { tap = null; lastTap = null; savePropDrag(true); return; }
+        if (moved) { tap = null; lastTap = null; savePropDrag(true); if (selectProp) selectProp(key); return; }
       }
       const isUp = e.type === 'pointerup' && !tap.moved && !tap.used && performance.now() - tap.t < 380 && pointers.size === 0;
       if (isUp) {

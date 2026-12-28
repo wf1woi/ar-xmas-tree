@@ -97,7 +97,7 @@
           '<h2>无法开启相机</h2>' +
           '<p>' + (msg || '未知错误') + '</p>' +
           '<button class="btn btn-primary btn-lg" id="ovRetry" type="button">重试</button>' +
-          '<div class="start-links"><a href="naked3d.html">先看裸眼 3D 版</a><a href="index.html">返回首页</a></div>' +
+          '<div class="start-links"><a href="naked3d.html">先看 3D 版</a><a href="index.html">返回首页</a></div>' +
         '</div>';
       U.hydrateIcons(overlay);
       $('#ovRetry').addEventListener('click', startAR);
@@ -112,7 +112,7 @@
           '<li><span class="n" aria-hidden="true">3</span><span>没有卡片也能直接<b>拖动屏幕</b>，把树摆到想放的位置</span></li>' +
         '</ol>' +
         '<button class="btn btn-primary btn-lg" id="ovStart" type="button"><span class="ico" data-ico="camera"></span>开启相机</button>' +
-        '<div class="start-links"><a href="naked3d.html">先看裸眼 3D 版</a><a href="index.html">返回首页</a></div>' +
+        '<div class="start-links"><a href="naked3d.html">先看 3D 版</a><a href="index.html">返回首页</a></div>' +
         '<p class="start-note">需要 https 访问；首次会请求摄像头权限</p>' +
       '</div>';
     U.hydrateIcons(overlay);

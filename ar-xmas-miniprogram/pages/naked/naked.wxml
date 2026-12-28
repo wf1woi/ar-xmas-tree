@@ -11,7 +11,7 @@
   <!-- 顶栏 -->
   <view class="topbar" style="padding-top:{{sb}}px" wx:if="{{!clean}}">
     <view class="icon-btn" hover-class="icon-btn-hover" bindtap="onBack" aria-label="返回首页"><view class="ico ic-arrow-left"></view></view>
-    <view class="title">裸眼 3D</view>
+    <view class="title">3D</view>
     <view class="spacer"></view>
     <view class="status" wx:if="{{statusText}}"><view class="dot"></view><text>{{statusText}}</text></view>
   </view>

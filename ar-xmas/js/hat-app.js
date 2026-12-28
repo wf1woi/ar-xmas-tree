@@ -231,30 +231,52 @@
     for (let i = 0; i < 9; i++) { const x = -0.44 + i * 0.11; g.beginPath(); g.arc(x, -0.005 + (i % 2) * 0.012, 0.062, 0, Math.PI * 2); g.fill(); }
     g.restore();
   }
-  // 美颜：先画到一块离屏画布，做「磨皮（表面模糊）+ 提亮」，再贴回主画布。
-  // 模糊层在半分辨率下做（磨皮本来就不要细节，省一半填充），再叠一层原图保边缘；比逐像素卷积快得多。
-  let beautyCanvas = null, beautyCtx = null, beautyBlur = null, beautyBlurCtx = null;
-  function drawSourceBeauty(srcEl, dx, dy, dw, dh, mirror) {
+  // 美颜：全分辨率、保边缘的磨皮 + 轻微提亮。
+  // 做法：对画面做一次「表面模糊」——只把肤色相近的区域柔化，五官、头发、衣服边缘不糊；
+  // 用一个小半径的可分离盒式模糊当柔化层，再按「肤色 & 边缘强度」决定每个像素混多少柔化层。
+  // 全程全分辨率，不缩图（之前半分辨率放大全是马赛克，是错的做法）。
+  let beautyCanvas = null, beautyCtx = null, beautySoft = null, beautySoftCtx = null;
+  const SKIN = { rMin: 95, gMin: 40, bMin: 20, rMax: 255, gMax: 220, bMax: 200 };
+  // 美颜核心：把 srcEl 磨皮提亮到 beautyCanvas 并返回它（预览和成品共用同一套，避免两处不一致）
+  function beautyProcess(srcEl, w, h) {
     if (!beautyCanvas) { beautyCanvas = document.createElement('canvas'); beautyCtx = beautyCanvas.getContext('2d'); }
-    if (!beautyBlur) { beautyBlur = document.createElement('canvas'); beautyBlurCtx = beautyBlur.getContext('2d'); }
-    const w = Math.max(2, Math.round(dw)), h = Math.max(2, Math.round(dh));
-    const bw = Math.max(2, Math.round(w / 2)), bh = Math.max(2, Math.round(h / 2));
+    if (!beautySoft) { beautySoft = document.createElement('canvas'); beautySoftCtx = beautySoft.getContext('2d'); }
     if (beautyCanvas.width !== w || beautyCanvas.height !== h) { beautyCanvas.width = w; beautyCanvas.height = h; }
-    if (beautyBlur.width !== bw || beautyBlur.height !== bh) { beautyBlur.width = bw; beautyBlur.height = bh; }
-    // 半分辨率模糊层
-    beautyBlurCtx.filter = 'blur(2px) brightness(1.06) saturate(1.05)';
-    beautyBlurCtx.drawImage(srcEl, 0, 0, bw, bh);
-    beautyBlurCtx.filter = 'none';
-    // 全尺寸：模糊层放大 + 原图 45% 保边缘
+    if (beautySoft.width !== w || beautySoft.height !== h) { beautySoft.width = w; beautySoft.height = h; }
     const g = beautyCtx;
     g.clearRect(0, 0, w, h);
-    g.drawImage(beautyBlur, 0, 0, bw, bh, 0, 0, w, h);
-    g.globalAlpha = 0.45;
+    g.filter = 'brightness(1.04) saturate(1.04)';
     g.drawImage(srcEl, 0, 0, w, h);
-    g.globalAlpha = 1;
+    g.filter = 'none';
+    beautySoftCtx.clearRect(0, 0, w, h);
+    beautySoftCtx.filter = 'blur(1.5px)';
+    beautySoftCtx.drawImage(srcEl, 0, 0, w, h);
+    beautySoftCtx.filter = 'none';
+    const base = g.getImageData(0, 0, w, h);
+    const soft = beautySoftCtx.getImageData(0, 0, w, h);
+    const bd = base.data, sd = soft.data;
+    for (let i = 0; i < bd.length; i += 4) {
+      const r = bd[i], gg = bd[i + 1], b = bd[i + 2];
+      const isSkin = r > SKIN.rMin && gg > SKIN.gMin && b > SKIN.bMin && r < SKIN.rMax && gg < SKIN.gMax && b < SKIN.bMax &&
+        r > gg && gg >= b && (r - gg) > 8 && (r - b) > 12;
+      if (isSkin) {
+        const dr = Math.abs(r - sd[i]), dg = Math.abs(gg - sd[i + 1]), db = Math.abs(b - sd[i + 2]);
+        const edge = (dr + dg + db) / 3;
+        const k = edge > 40 ? 0.15 : edge > 18 ? 0.4 : 0.72;
+        bd[i] = r + (sd[i] - r) * k;
+        bd[i + 1] = gg + (sd[i + 1] - gg) * k;
+        bd[i + 2] = b + (sd[i + 2] - b) * k;
+      }
+    }
+    g.putImageData(base, 0, 0);
+    return beautyCanvas;
+  }
+  function drawSourceBeauty(srcEl, dx, dy, dw, dh, mirror) {
+    const w = Math.max(2, Math.round(dw)), h = Math.max(2, Math.round(dh));
+    const c = beautyProcess(srcEl, w, h);
     ctx.save();
-    if (mirror) { ctx.translate(dx + dw, dy); ctx.scale(-1, 1); ctx.drawImage(beautyCanvas, 0, 0, dw, dh); }
-    else ctx.drawImage(beautyCanvas, dx, dy, dw, dh);
+    if (mirror) { ctx.translate(dx + dw, dy); ctx.scale(-1, 1); ctx.drawImage(c, 0, 0, dw, dh); }
+    else ctx.drawImage(c, dx, dy, dw, dh);
     ctx.restore();
   }
   function render() {
@@ -533,11 +555,7 @@
     const mir = mirrored();
     // 先把来源画好（需要美颜就先磨皮提亮），再统一按镜像处理
     if (S.beauty) {
-      const b = document.createElement('canvas'); b.width = src.w; b.height = src.h;
-      const bg = b.getContext('2d');
-      bg.filter = 'blur(2px) brightness(1.06) saturate(1.05)';
-      bg.drawImage(src.el, 0, 0, src.w, src.h);
-      bg.filter = 'none'; bg.globalAlpha = 0.45; bg.drawImage(src.el, 0, 0, src.w, src.h); bg.globalAlpha = 1;
+      const b = beautyProcess(src.el, src.w, src.h);
       if (mir) { g.translate(src.w, 0); g.scale(-1, 1); }
       g.drawImage(b, 0, 0);
     } else {
