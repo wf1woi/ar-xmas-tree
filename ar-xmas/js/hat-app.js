@@ -231,13 +231,23 @@
     for (let i = 0; i < 9; i++) { const x = -0.44 + i * 0.11; g.beginPath(); g.arc(x, -0.005 + (i % 2) * 0.012, 0.062, 0, Math.PI * 2); g.fill(); }
     g.restore();
   }
-  // 美颜：全分辨率、保边缘的磨皮 + 轻微提亮。
-  // 做法：对画面做一次「表面模糊」——只把肤色相近的区域柔化，五官、头发、衣服边缘不糊；
-  // 用一个小半径的可分离盒式模糊当柔化层，再按「肤色 & 边缘强度」决定每个像素混多少柔化层。
-  // 全程全分辨率，不缩图（之前半分辨率放大全是马赛克，是错的做法）。
+  // 美颜：借鉴开源 face-beautifier（ctbot000/face-beautifier，MIT）的「保边缘磨皮」思路：
+  // 画面的低频 base（模糊层）和高频 detail（src - base）分开，只压制小的细节（毛孔、细纹），
+  // 大的边缘（眼睛、眉毛、嘴唇轮廓）用 smoothstep 阈值保留；再乘一个 YCbCr 肤色权重，只磨皮肤不磨背景。
+  // 不是简单整图模糊，全程全分辨率。
   let beautyCanvas = null, beautyCtx = null, beautySoft = null, beautySoftCtx = null;
-  const SKIN = { rMin: 95, gMin: 40, bMin: 20, rMax: 255, gMax: 220, bMax: 200 };
-  // 美颜核心：把 srcEl 磨皮提亮到 beautyCanvas 并返回它（预览和成品共用同一套，避免两处不一致）
+  function smoothstep(a, b, x) { const t = Math.max(0, Math.min(1, (x - a) / (b - a))); return t * t * (3 - 2 * t); }
+  // YCbCr 肤色判定（同开源实现），返回 0~1 的肤色权重
+  function skinTone(r, g, b) {
+    const y = (0.299 * r + 0.587 * g + 0.114 * b) / 255;
+    const cb = ((b - y * 255) * 0.564 + 127.5) / 255;
+    const cr = ((r - y * 255) * 0.713 + 127.5) / 255;
+    let w = smoothstep(0.30, 0.36, cb) * (1 - smoothstep(0.48, 0.54, cb));
+    w *= smoothstep(0.51, 0.545, cr) * (1 - smoothstep(0.65, 0.70, cr));
+    w *= smoothstep(0.05, 0.16, y) * (1 - smoothstep(0.93, 1.0, y));
+    return w;
+  }
+  // 美颜核心：把 srcEl 磨皮提亮到 beautyCanvas 并返回它（预览和成品共用同一套）
   function beautyProcess(srcEl, w, h) {
     if (!beautyCanvas) { beautyCanvas = document.createElement('canvas'); beautyCtx = beautyCanvas.getContext('2d'); }
     if (!beautySoft) { beautySoft = document.createElement('canvas'); beautySoftCtx = beautySoft.getContext('2d'); }
@@ -245,28 +255,27 @@
     if (beautySoft.width !== w || beautySoft.height !== h) { beautySoft.width = w; beautySoft.height = h; }
     const g = beautyCtx;
     g.clearRect(0, 0, w, h);
-    g.filter = 'brightness(1.04) saturate(1.04)';
     g.drawImage(srcEl, 0, 0, w, h);
-    g.filter = 'none';
+    const base = g.getImageData(0, 0, w, h);
     beautySoftCtx.clearRect(0, 0, w, h);
-    beautySoftCtx.filter = 'blur(1.5px)';
+    beautySoftCtx.filter = 'blur(2px)';
     beautySoftCtx.drawImage(srcEl, 0, 0, w, h);
     beautySoftCtx.filter = 'none';
-    const base = g.getImageData(0, 0, w, h);
-    const soft = beautySoftCtx.getImageData(0, 0, w, h);
-    const bd = base.data, sd = soft.data;
+    const fine = beautySoftCtx.getImageData(0, 0, w, h);
+    const bd = base.data, fd = fine.data;
+    const SMOOTH = 0.75;                     // 磨皮强度（开源默认量级）
+    const LUMA_R = 0.2126, LUMA_G = 0.7152, LUMA_B = 0.0722;
     for (let i = 0; i < bd.length; i += 4) {
       const r = bd[i], gg = bd[i + 1], b = bd[i + 2];
-      const isSkin = r > SKIN.rMin && gg > SKIN.gMin && b > SKIN.bMin && r < SKIN.rMax && gg < SKIN.gMax && b < SKIN.bMax &&
-        r > gg && gg >= b && (r - gg) > 8 && (r - b) > 12;
-      if (isSkin) {
-        const dr = Math.abs(r - sd[i]), dg = Math.abs(gg - sd[i + 1]), db = Math.abs(b - sd[i + 2]);
-        const edge = (dr + dg + db) / 3;
-        const k = edge > 40 ? 0.15 : edge > 18 ? 0.4 : 0.72;
-        bd[i] = r + (sd[i] - r) * k;
-        bd[i + 1] = gg + (sd[i + 1] - gg) * k;
-        bd[i + 2] = b + (sd[i + 2] - b) * k;
-      }
+      const tone = skinTone(r, gg, b);
+      if (tone <= 0.001) continue;
+      // detail = src - fine；按亮度差判断是不是「大边缘」
+      const dr = (r - fd[i]) / 255, dg = (gg - fd[i + 1]) / 255, db = (b - fd[i + 2]) / 255;
+      const edge = smoothstep(0.030, 0.115, Math.abs(dr * LUMA_R + dg * LUMA_G + db * LUMA_B));
+      const keep = (1 - SMOOTH * tone) * (1 - edge) + edge;     // 边缘处 keep≈1 原样保留，皮肤处压细节
+      bd[i]     = fd[i] + (r - fd[i]) * keep;
+      bd[i + 1] = fd[i + 1] + (gg - fd[i + 1]) * keep;
+      bd[i + 2] = fd[i + 2] + (b - fd[i + 2]) * keep;
     }
     g.putImageData(base, 0, 0);
     return beautyCanvas;
