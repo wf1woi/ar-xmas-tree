@@ -276,6 +276,64 @@
   let dragKey = null, dragMoved = false, grabOff = { dx: 0, dy: 0 };
   // 拖着好物时落下第二根手指：进入「旋转好物」模式，双指转动调朝向（不缩放镜头）
   let propRot = null;
+  // 选中小景后出现的旋转轴：拖手柄转朝向
+  let selProp = null, rotRingDrag = null;
+  const rotRing = $('#propRotRing'), rotHandle = $('#propRotHandle'), rotBar = $('#propRotBar'), rotTrack = rotRing ? rotRing.querySelector('.prop-rot-track') : null;
+  const PROP_LABEL = { snowman: '雪人', reindeer: '驯鹿', gnome: '小矮人', nutcracker: '胡桃夹子', presents: '礼物堆', wreath: '花环', bells: '金铃铛', ball: '大彩球', lantern: '雪地灯', lamp: '路灯', fence: '木栅栏', sled: '雪橇', house: '姜饼屋', penguins: '企鹅一家' };
+  function selectProp(id) {
+    selProp = id;
+    if (!rotRing) return;
+    rotRing.hidden = !id; rotBar.hidden = !id;
+    if (id) { $('#propRotName').textContent = '拖动圆环旋转 · ' + (PROP_LABEL[id] || id); positionRotRing(); }
+  }
+  // 拖旋转手柄：绕圆心转，角度即自转量
+  if (rotHandle) {
+    rotHandle.addEventListener('pointerdown', function (e) {
+      if (!selProp) return;
+      e.stopPropagation(); e.preventDefault();
+      try { rotHandle.setPointerCapture(e.pointerId); } catch (err) { /* ignore */ }
+      rotRingDrag = { id: e.pointerId };
+      U.haptic('tap');
+    });
+    rotHandle.addEventListener('pointermove', function (e) {
+      if (!rotRingDrag || !selProp) return;
+      e.stopPropagation();
+      const rect = rotRing.getBoundingClientRect();
+      const cx = rect.left, cy = rect.top;
+      const ang = Math.atan2(e.clientY - cy, e.clientX - cx) + Math.PI / 2;
+      const cur = world.getPropDrag && world.getPropDrag()[selProp];
+      const prev = (cur && cur.r) || 0;
+      const target = ang;
+      let da = target - prev;
+      da = Math.atan2(Math.sin(da), Math.cos(da));
+      if (world.rotateProp) world.rotateProp(selProp, da);
+      positionRotRing();
+    });
+    const endRot = function (e) {
+      if (!rotRingDrag) return;
+      rotRingDrag = null;
+      if (selProp) savePropDrag(true);
+    };
+    rotHandle.addEventListener('pointerup', endRot);
+    rotHandle.addEventListener('pointercancel', endRot);
+  }
+  const rotDone = $('#propRotDone');
+  if (rotDone) rotDone.addEventListener('click', function () { U.haptic('tap'); savePropDrag(false); selectProp(null); });
+  // 旋转环的位置：跟住选中小景在屏幕上的落点，半径按它的大小
+  function positionRotRing() {
+    if (!selProp || !rotRing) return;
+    const sp = world.propScreenPos(selProp, camera);
+    if (!sp) { rotRing.hidden = true; return; }
+    rotRing.hidden = false;
+    const radius = Math.max(64, Math.min(150, (sp.r || 70)));
+    rotRing.style.left = sp.x + 'px'; rotRing.style.top = sp.y + 'px';
+    if (rotTrack) { rotTrack.style.width = radius * 2 + 'px'; rotTrack.style.height = radius * 2 + 'px'; }
+    rotRing.dataset.r = radius;
+    // 手柄角度：跟当前自转量一致
+    const cur = world.getPropDrag && world.getPropDrag()[selProp];
+    const ang = (cur && cur.r) || 0;
+    rotHandle.style.transform = 'translate(' + (Math.cos(ang - Math.PI / 2) * radius) + 'px,' + (Math.sin(ang - Math.PI / 2) * radius) + 'px)';
+  }
   const ndcX = function (px) { return (px / window.innerWidth) * 2 - 1; };
   const ndcY = function (py) { return -(py / window.innerHeight) * 2 + 1; };
   function savePropDrag(feedback) {
@@ -374,6 +432,11 @@
     lastHit = hit; lastHitAt = performance.now();
     U.haptic(HAPTIC_BY_KIND[hit.kind] || 'tap');
     chime(CHIME_BY_KIND[hit.kind] || 'default');
+    // 点小景选中、出旋转轴；点别处取消选中
+    if (selectProp) {
+      if (hit.kind === 'prop' && hit.owner && !world.isDecorMode()) selectProp(hit.owner.userData.propId);
+      else selectProp(null);
+    }
     if (world.isDecorMode() && hit.kind !== 'decorPlace' && hit.kind !== 'decorRemove' && hit.kind !== 'tree') {
       U.toast('点树枝才能挂上装饰', 1400);
     }
@@ -826,6 +889,7 @@
     }
 
     world.update(dt, t, camera);
+    if (selProp) positionRotRing();   // 选中小景的旋转环跟着它走（小景会弹跳、镜头会动）
     if (composer) composer.render(); else renderer.render(world.scene, camera);
 
     if (rec && rec.active) {

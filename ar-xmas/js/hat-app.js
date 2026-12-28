@@ -30,6 +30,8 @@
     dirty: true,
     busy: false,
     mirror: true,                   // 前置摄像头：画面左右镜像（自拍习惯）
+    facing: 'user',                 // 当前用前置还是后置相机
+    beauty: false,                  // 美颜：磨皮 + 提亮
     flip: false                     // 帽子自身左右翻转（垂尖换边，帽檐位置不动）
   };
   const box = { x: 0, y: 0, w: 0, h: 0 };      // 画面里留给视频 / 照片的区域（CSS 像素）
@@ -72,6 +74,13 @@
     el.btnHatAuto.setAttribute('aria-pressed', S.autoOn ? 'true' : 'false');
     const flipBtn = $('#btnHatFlip');
     if (flipBtn) flipBtn.setAttribute('aria-pressed', S.flip ? 'true' : 'false');
+    // 相机工具行（翻转镜头、美颜）只在相机实时且开着时显示
+    const camTools = $('#hatCamTools');
+    if (camTools) camTools.hidden = !running;
+    const camFlipLabel = $('#camFlipLabel');
+    if (camFlipLabel) camFlipLabel.textContent = S.facing === 'user' ? '前置' : '后置';
+    const beautyBtn = $('#btnBeauty');
+    if (beautyBtn) beautyBtn.setAttribute('aria-pressed', S.beauty ? 'true' : 'false');
     el.tools.hidden = !S.mode || empty || !(running || hasPhoto);
     view.classList.toggle('ready', running || hasPhoto);
     // 底部几条栏加起来多高：说明文字放在它们上面
@@ -106,7 +115,7 @@
     const s = cover ? Math.max(box.w / src.w, box.h / src.h) : Math.min(box.w / src.w, box.h / src.h);
     return { s: s, x: box.x + (box.w - src.w * s) / 2, y: box.y + (box.h - src.h * s) / 2 };
   }
-  const mirrored = () => S.mode === 'cam' && S.mirror;
+  const mirrored = () => S.mode === 'cam' && S.facing === 'user' && S.mirror;
 
   /* ---------- 帽子 ---------- */
   // 自动位置：帽檐中点压在发际线上，宽度略大于检测框（框里含头发），跟着眼睛的连线倾斜
@@ -222,6 +231,27 @@
     for (let i = 0; i < 9; i++) { const x = -0.44 + i * 0.11; g.beginPath(); g.arc(x, -0.005 + (i % 2) * 0.012, 0.062, 0, Math.PI * 2); g.fill(); }
     g.restore();
   }
+  // 美颜：先画到一块离屏画布，做「磨皮（表面模糊）+ 提亮」，再贴回主画布。
+  // 表面模糊用 CSS filter 的 blur 叠一层半透明的原图（保留五官边缘），比逐像素卷积快得多，手机也跑得动。
+  let beautyCanvas = null, beautyCtx = null;
+  function drawSourceBeauty(srcEl, dx, dy, dw, dh, mirror) {
+    if (!beautyCanvas) { beautyCanvas = document.createElement('canvas'); beautyCtx = beautyCanvas.getContext('2d'); }
+    const w = Math.max(2, Math.round(dw)), h = Math.max(2, Math.round(dh));
+    if (beautyCanvas.width !== w || beautyCanvas.height !== h) { beautyCanvas.width = w; beautyCanvas.height = h; }
+    const g = beautyCtx;
+    g.clearRect(0, 0, w, h);
+    // 磨皮：模糊层 + 原图按比例叠加，模糊层负责柔化，原图保边缘
+    g.filter = 'blur(2px) brightness(1.06) saturate(1.05)';
+    g.drawImage(srcEl, 0, 0, w, h);
+    g.filter = 'none';
+    g.globalAlpha = 0.45;                       // 原图占 45%，模糊层占 55%，磨皮但不糊
+    g.drawImage(srcEl, 0, 0, w, h);
+    g.globalAlpha = 1;
+    ctx.save();
+    if (mirror) { ctx.translate(dx + dw, dy); ctx.scale(-1, 1); ctx.drawImage(beautyCanvas, 0, 0, dw, dh); }
+    else ctx.drawImage(beautyCanvas, dx, dy, dw, dh);
+    ctx.restore();
+  }
   function render() {
     const w = window.innerWidth, h = window.innerHeight;
     ctx.clearRect(0, 0, w, h);
@@ -231,7 +261,10 @@
     const mir = mirrored();
     ctx.save();
     ctx.beginPath(); ctx.rect(box.x, box.y, box.w, box.h); ctx.clip();
-    if (mir) { ctx.translate(fit.x + src.w * fit.s, fit.y); ctx.scale(-1, 1); ctx.drawImage(src.el, 0, 0, src.w * fit.s, src.h * fit.s); }
+    if (S.beauty) {
+      // 美颜：先离屏磨皮提亮，再按镜像贴回
+      drawSourceBeauty(src.el, fit.x, fit.y, src.w * fit.s, src.h * fit.s, mir);
+    } else if (mir) { ctx.translate(fit.x + src.w * fit.s, fit.y); ctx.scale(-1, 1); ctx.drawImage(src.el, 0, 0, src.w * fit.s, src.h * fit.s); }
     else ctx.drawImage(src.el, fit.x, fit.y, src.w * fit.s, src.h * fit.s);
     ctx.restore();
     const p = currentPose();
@@ -340,6 +373,21 @@
   $('#btnHatRotR').addEventListener('click', () => { U.haptic('tap'); nudge(1, 6 * Math.PI / 180); });
   $('#btnHatReset').addEventListener('click', () => { U.haptic('toggle'); resetHat(); showTip('帽子回到自动戴好的位置', 1400); });
   $('#btnHatFlip').addEventListener('click', () => { U.haptic('tap'); S.flip = !S.flip; S.dirty = true; syncUi(); showTip(S.flip ? '帽子已左右翻转' : '帽子翻回来了', 1200); });
+  // 翻转镜头：前置 ↔ 后置，重新开相机
+  $('#btnCamFlip').addEventListener('click', () => {
+    U.haptic('toggle');
+    S.facing = S.facing === 'user' ? 'environment' : 'user';
+    if (S.cam === 'running') { stopCam(); startCam(); }
+    syncUi();
+    showTip(S.facing === 'user' ? '已切到前置相机' : '已切到后置相机', 1500);
+  });
+  // 美颜开关：磨皮 + 提亮
+  $('#btnBeauty').addEventListener('click', () => {
+    U.haptic('toggle');
+    S.beauty = !S.beauty;
+    S.dirty = true; syncUi();
+    showTip(S.beauty ? '美颜已开：磨皮提亮' : '美颜已关', 1500);
+  });
 
   /* ---------- 人脸检测 ---------- */
   const detOpt = () => new faceapi.TinyFaceDetectorOptions({ inputSize: FACE_SIZE, scoreThreshold: 0.4 });
@@ -396,7 +444,7 @@
     syncUi();
     loadFace();
     try {
-      const stream = await navigator.mediaDevices.getUserMedia({ audio: false, video: { facingMode: 'user', width: { ideal: 720 }, height: { ideal: 1280 } } });
+      const stream = await navigator.mediaDevices.getUserMedia({ audio: false, video: { facingMode: S.facing, width: { ideal: 720 }, height: { ideal: 1280 } } });
       S.stream = stream;
       video.srcObject = stream;
       await video.play();
@@ -477,8 +525,19 @@
     c.width = src.w; c.height = src.h;
     const g = c.getContext('2d');
     const mir = mirrored();
-    if (mir) { g.translate(src.w, 0); g.scale(-1, 1); }
-    g.drawImage(src.el, 0, 0, src.w, src.h);
+    // 先把来源画好（需要美颜就先磨皮提亮），再统一按镜像处理
+    if (S.beauty) {
+      const b = document.createElement('canvas'); b.width = src.w; b.height = src.h;
+      const bg = b.getContext('2d');
+      bg.filter = 'blur(2px) brightness(1.06) saturate(1.05)';
+      bg.drawImage(src.el, 0, 0, src.w, src.h);
+      bg.filter = 'none'; bg.globalAlpha = 0.45; bg.drawImage(src.el, 0, 0, src.w, src.h); bg.globalAlpha = 1;
+      if (mir) { g.translate(src.w, 0); g.scale(-1, 1); }
+      g.drawImage(b, 0, 0);
+    } else {
+      if (mir) { g.translate(src.w, 0); g.scale(-1, 1); }
+      g.drawImage(src.el, 0, 0, src.w, src.h);
+    }
     g.setTransform(1, 0, 0, 1, 0, 0);
     if (p) drawHat(g, mir ? src.w - p.x : p.x, p.y, p.w, mir ? -p.rot : p.rot);
     return c;

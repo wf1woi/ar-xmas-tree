@@ -23,6 +23,17 @@
   <p class="hint" id="hint">点树、星星、礼物都有反应 · <kbd>长按</kbd>放许愿灯 · <kbd>摇一摇</kbd>下雪</p>
   <div class="press-ring" id="pressRing" aria-hidden="true"></div>
 
+  <!-- 选中小景后的旋转轴：拖动圆环上的手柄转朝向 -->
+  <div class="prop-rot-ring" id="propRotRing" hidden aria-hidden="true">
+    <div class="prop-rot-track"></div>
+    <div class="prop-rot-handle" id="propRotHandle"></div>
+    <div class="prop-rot-center"></div>
+  </div>
+  <div class="prop-rot-bar" id="propRotBar" hidden>
+    <span id="propRotName">旋转</span>
+    <button class="prop-rot-done" id="propRotDone" type="button">完成</button>
+  </div>
+
   <nav class="dock" id="dock" aria-label="操作">
     <button class="dock-btn" id="btnTheme" type="button" aria-label="切换主题"><span class="swatch" id="themeSwatch"></span><span>主题</span></button>
     <button class="dock-btn" id="btnStyle" type="button" aria-label="造型与装饰"><span class="ico" data-ico="tree"></span><span>造型</span></button>
