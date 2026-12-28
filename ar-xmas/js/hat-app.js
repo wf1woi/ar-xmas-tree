@@ -232,19 +232,24 @@
     g.restore();
   }
   // 美颜：先画到一块离屏画布，做「磨皮（表面模糊）+ 提亮」，再贴回主画布。
-  // 表面模糊用 CSS filter 的 blur 叠一层半透明的原图（保留五官边缘），比逐像素卷积快得多，手机也跑得动。
-  let beautyCanvas = null, beautyCtx = null;
+  // 模糊层在半分辨率下做（磨皮本来就不要细节，省一半填充），再叠一层原图保边缘；比逐像素卷积快得多。
+  let beautyCanvas = null, beautyCtx = null, beautyBlur = null, beautyBlurCtx = null;
   function drawSourceBeauty(srcEl, dx, dy, dw, dh, mirror) {
     if (!beautyCanvas) { beautyCanvas = document.createElement('canvas'); beautyCtx = beautyCanvas.getContext('2d'); }
+    if (!beautyBlur) { beautyBlur = document.createElement('canvas'); beautyBlurCtx = beautyBlur.getContext('2d'); }
     const w = Math.max(2, Math.round(dw)), h = Math.max(2, Math.round(dh));
+    const bw = Math.max(2, Math.round(w / 2)), bh = Math.max(2, Math.round(h / 2));
     if (beautyCanvas.width !== w || beautyCanvas.height !== h) { beautyCanvas.width = w; beautyCanvas.height = h; }
+    if (beautyBlur.width !== bw || beautyBlur.height !== bh) { beautyBlur.width = bw; beautyBlur.height = bh; }
+    // 半分辨率模糊层
+    beautyBlurCtx.filter = 'blur(2px) brightness(1.06) saturate(1.05)';
+    beautyBlurCtx.drawImage(srcEl, 0, 0, bw, bh);
+    beautyBlurCtx.filter = 'none';
+    // 全尺寸：模糊层放大 + 原图 45% 保边缘
     const g = beautyCtx;
     g.clearRect(0, 0, w, h);
-    // 磨皮：模糊层 + 原图按比例叠加，模糊层负责柔化，原图保边缘
-    g.filter = 'blur(2px) brightness(1.06) saturate(1.05)';
-    g.drawImage(srcEl, 0, 0, w, h);
-    g.filter = 'none';
-    g.globalAlpha = 0.45;                       // 原图占 45%，模糊层占 55%，磨皮但不糊
+    g.drawImage(beautyBlur, 0, 0, bw, bh, 0, 0, w, h);
+    g.globalAlpha = 0.45;
     g.drawImage(srcEl, 0, 0, w, h);
     g.globalAlpha = 1;
     ctx.save();
@@ -373,10 +378,11 @@
   $('#btnHatRotR').addEventListener('click', () => { U.haptic('tap'); nudge(1, 6 * Math.PI / 180); });
   $('#btnHatReset').addEventListener('click', () => { U.haptic('toggle'); resetHat(); showTip('帽子回到自动戴好的位置', 1400); });
   $('#btnHatFlip').addEventListener('click', () => { U.haptic('tap'); S.flip = !S.flip; S.dirty = true; syncUi(); showTip(S.flip ? '帽子已左右翻转' : '帽子翻回来了', 1200); });
-  // 翻转镜头：前置 ↔ 后置，重新开相机
+  // 翻转镜头：前置 ↔ 后置，重新开相机（清掉后台恢复的标记，避免切回来时又用旧朝向重开）
   $('#btnCamFlip').addEventListener('click', () => {
     U.haptic('toggle');
     S.facing = S.facing === 'user' ? 'environment' : 'user';
+    S.resumeCam = false;
     if (S.cam === 'running') { stopCam(); startCam(); }
     syncUi();
     showTip(S.facing === 'user' ? '已切到前置相机' : '已切到后置相机', 1500);
