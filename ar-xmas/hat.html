@@ -8,6 +8,9 @@
 <meta name="description" content="用相机实时给自己戴一顶圣诞帽，或者上传头像照片自动戴上；帽子可以拖动、缩放、旋转，保存成图片。">
 <link rel="icon" href="data:,">
 <link rel="preload" href="assets/lib/face/face-api.min.js" as="script">
+<link rel="preload" href="assets/lib/face/weights/tiny_face_detector_model-shard1" as="fetch" crossorigin>
+<link rel="preload" href="assets/lib/face/weights/face_landmark_68_tiny_model-shard1" as="fetch" crossorigin>
+<link rel="preload" href="assets/hat/santa-hat.png" as="image">
 <link rel="stylesheet" href="css/app.css">
 </head>
 <body class="page-hat on-scene">

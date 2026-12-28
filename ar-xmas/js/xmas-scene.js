@@ -1808,7 +1808,15 @@
       propCache[id] = new Promise(function (resolve) {
         if (def && def.code && PROP_BUILDERS[def.code]) { resolve(PROP_BUILDERS[def.code]()); return; }   // 代码画的：现做一个，之后和 GLB 一样用克隆
         if (!global.THREE.GLTFLoader || !def) { resolve(null); return; }
-        new THREE.GLTFLoader().load(def.url, function (g) { resolve(g.scene); }, undefined, function () { resolve(null); });
+        let fileLoaded = 0, started = false;
+        new THREE.GLTFLoader().load(def.url, function (g) { resolve(g.scene); }, function (xhr) {
+          // 好物也计入下载进度，进度条才是真实进度（原来只有树计入）
+          if (!xhr || !xhr.total) return;
+          if (!started) { started = true; loadTrack.total += xhr.total; }
+          loadTrack.loaded += Math.max(0, xhr.loaded - fileLoaded);
+          fileLoaded = xhr.loaded;
+          reportProgress();
+        }, function () { resolve(null); });
       });
       return propCache[id];
     }
