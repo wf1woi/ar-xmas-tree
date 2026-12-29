@@ -231,10 +231,9 @@
     for (let i = 0; i < 9; i++) { const x = -0.44 + i * 0.11; g.beginPath(); g.arc(x, -0.005 + (i % 2) * 0.012, 0.062, 0, Math.PI * 2); g.fill(); }
     g.restore();
   }
-  // 美颜：借鉴开源 face-beautifier（ctbot000/face-beautifier，MIT）的「保边缘磨皮」思路：
-  // 画面的低频 base（模糊层）和高频 detail（src - base）分开，只压制小的细节（毛孔、细纹），
-  // 大的边缘（眼睛、眉毛、嘴唇轮廓）用 smoothstep 阈值保留；再乘一个 YCbCr 肤色权重，只磨皮肤不磨背景。
-  // 不是简单整图模糊，全程全分辨率。
+  // 美颜：改编自 ctbot000/face-beautifier 的保边缘磨皮算法（MIT，见 assets/lib/LICENSE-face-beautifier.txt）。
+  // 画面的低频 base（模糊层）和高频 detail（src - base）分开，只压制较小的细节（毛孔、细纹）。
+  // smoothstep 阈值保留明显的亮度边缘，YCbCr 肤色权重控制磨皮强度，全程保留图像分辨率。
   let beautyCanvas = null, beautyCtx = null, beautySoft = null, beautySoftCtx = null;
   function smoothstep(a, b, x) { const t = Math.max(0, Math.min(1, (x - a) / (b - a))); return t * t * (3 - 2 * t); }
   // YCbCr 肤色判定（同开源实现），返回 0~1 的肤色权重
