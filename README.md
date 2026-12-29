@@ -10,7 +10,6 @@
 **在线体验：**
 
 - GitHub Pages：https://wf1woi.github.io/ar-xmas-tree/
-- WorkBuddy 托管：https://ar-xmas-tree.app.workbuddy.host/?sharecode=IAC7ZI2PJ7 （这次改版没有重新发布，还是旧画面；需要到 WorkBuddy 里对 `ar-xmas/` 重新「发布」）
 
 ## 这次改版（2026-12）
 
